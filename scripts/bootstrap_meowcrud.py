@@ -10,13 +10,14 @@ intentionally unavailable until unified DB06 HA completes.
 """
 import argparse
 import json
-import os
 import pathlib
 import re
 import secrets
 import subprocess
 import sys
 import time
+
+from meowcloud.state import write_json_atomic
 
 STATE = pathlib.Path('/opt/meowcloud-iac/state/meowcrud.json')
 HOST = '192.168.150.71'  # Day-0 SQL bootstrap transport only
@@ -63,24 +64,6 @@ def wait_for_sql_ready(attempts=45, interval=2):
     raise RuntimeError('DB primary did not accept SQL within the retry budget. '
                        'Inspect the meow-postgres container and its logs.')
 
-def persist(data):
-    # No credentials in repo, GitHub logs or shell command-line arguments.
-    STATE.parent.mkdir(parents=True, exist_ok=True)
-    temp = STATE.with_name('.meowcrud.json.pending')
-    fd = os.open(temp, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600)
-    try:
-        with os.fdopen(fd, 'w') as stream:
-            json.dump(data, stream, indent=2)
-            stream.write('\n')
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temp, STATE)
-        STATE.chmod(0o600)
-    finally:
-        if temp.exists():
-            temp.unlink()
-
-
 def main():
     parser = argparse.ArgumentParser(description='Initialize isolated MeowCloud demo PostgreSQL database')
     parser.add_argument('--confirm', required=True, help='Must be CREATE_MEOWCLOUD_DEMO_DB')
@@ -103,7 +86,7 @@ def main():
         cfg = dict(db_host=WRITER_VIP, db_port=5432, db_name=DB, db_user=ROLE,
                    db_password=secrets.token_hex(24), demo_token=secrets.token_urlsafe(32),
                    initialized=False)
-        persist(cfg)  # Persist before any SQL to allow safe retry after partial failure.
+        write_json_atomic(STATE, cfg)  # Persist before any SQL to allow safe retry after partial failure.
 
     # All SQL identifiers here are constants, and password is checked hex.
     password = cfg['db_password']
@@ -121,7 +104,7 @@ def main():
     # Workflow01 is Day-0 provisioning: every Backend must use the stable
     # writer VIP, even while DB06 has not yet installed the proxy.
     cfg['db_host'] = WRITER_VIP
-    persist(cfg)
+    write_json_atomic(STATE, cfg)
     print(f'PASS: empty or existing isolated database {DB} and role {ROLE} ready on bootstrap DB01 {HOST}.')
     print(f'Application writer endpoint: {cfg["db_host"]}:5432 (VIP readiness requires DB06 HA).')
     print('NEXT: run Alembic upgrade head once via workflow 05 migration job.')
