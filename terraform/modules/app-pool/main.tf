@@ -27,7 +27,7 @@ resource "proxmox_virtual_environment_container" "machine" {
   vm_id         = local.machines[count.index].vmid
   unprivileged  = true
   started       = true
-  start_on_boot = true
+  start_on_boot = false
 
   clone {
     node_name = var.template.node_name

@@ -5,7 +5,7 @@ resource "proxmox_virtual_environment_container" "loadbalancer" {
   vm_id         = local.cluster.groups.loadbalancer.first_vmid + count.index
   unprivileged  = true
   started       = true
-  start_on_boot = true
+  start_on_boot = false
 
   lifecycle {
     ignore_changes = [node_name]
