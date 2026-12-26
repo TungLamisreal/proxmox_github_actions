@@ -49,11 +49,11 @@ SPREAD_RULES = (
     ("meow-etcd-voter-spread", ("ct:121", "vm:271", "vm:272")),
     ("meow-lb-spread", ("ct:141", "ct:142")),
 )
-TERRAFORM_STATE_PATH = Path("/opt/meowcloud-iac/state/terraform.tfstate")
+TERRAFORM_STATE_PATH = Path("/opt/meowcloud-iac/state/platform.tfstate")
 GUEST_IDENTITIES = {
     "ct:121": ("proxmox_virtual_environment_container", "observer", 121, "lxc", "observer"),
-    "vm:271": ("proxmox_virtual_environment_vm", "db", 271, "qemu", "db-01"),
-    "vm:272": ("proxmox_virtual_environment_vm", "db", 272, "qemu", "db-02"),
+    "vm:271": ("proxmox_virtual_environment_vm", "database", 271, "qemu", "db-01"),
+    "vm:272": ("proxmox_virtual_environment_vm", "database", 272, "qemu", "db-02"),
     "ct:141": ("proxmox_virtual_environment_container", "loadbalancer", 141, "lxc", "lb-master"),
     "ct:142": ("proxmox_virtual_environment_container", "loadbalancer", 142, "lxc", "lb-backup"),
 }

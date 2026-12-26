@@ -27,20 +27,25 @@ jobs:
       - run: python -m pytest tests monitoring/grafana/journal -v
 
   terraform:
-    name: "Terraform format and schema"
+    name: "Terraform (${{ matrix.root }})"
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        root: [platform, app]
     defaults:
       run:
-        working-directory: terraform
+        working-directory: terraform/${{ matrix.root }}
     steps:
       - uses: actions/checkout@v4
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: "1.9.8"
-      - run: terraform fmt -check -diff -recursive
-      - run: terraform init -backend=false -input=false
+      - run: terraform fmt -check -diff -recursive ..
+      - run: terraform init -backend=false -input=false -lockfile=readonly
       - run: terraform validate -no-color
+      - run: terraform test -no-color
 
   ansible:
     name: "Ansible syntax"

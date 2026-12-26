@@ -68,8 +68,6 @@ class BootstrapReadinessTests(unittest.TestCase):
         self.assertIn("Wait until PostgreSQL can execute SELECT 1", playbook)
         self.assertIn("until:", playbook)
         self.assertIn("retries: 45", playbook)
-        terraform = (ROOT / "terraform/06-database.tf").read_text()
-        self.assertIn("keys     = [trimspace(file(var.ssh_public_key_path))]", terraform)
         workflow = (ROOT / ".github/workflows/01-provision-infra.yml").read_text()
         self.assertIn('SSH_KEY_PATH="$SSH_KEY_DIR/id_ed25519"', workflow)
         self.assertIn('ssh-keygen -y -f "$SSH_KEY_PATH"', workflow)

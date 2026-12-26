@@ -70,9 +70,9 @@
 | Chặng | PR | Mục đích | Trạng thái |
 |---|---|---|---|
 | Nền | 0 | Thiết kế và kế hoạch | Xong |
-| | 1 | CI chạy mọi kiểm tra | PR 52, chờ CI xanh và merge |
-| | 2 | `cluster.json` và package Python dùng chung | Code xong ở local; chờ PR 1 merge |
-| Dựng và xóa | 3 | Terraform: hai state, module `app-pool` | Chưa làm |
+| | 1 | CI chạy mọi kiểm tra | Xong (PR 52) |
+| | 2 | `cluster.json` và package Python dùng chung | Xong (PR 53) |
+| Dựng và xóa | 3 | Terraform: hai state, module `app-pool` | Code xong ở local; chờ PR |
 | | 4 | Ansible: môi trường chung và role lõi | Chưa làm |
 | | 5 | Action `terraform-apply` và gate | Chưa làm |
 | | 6 | **Workflow 01, lõi** | Chưa làm |
@@ -215,8 +215,8 @@ def test_inventory_matches_the_previous_renderer(backend, frontend):
 **Lý do:** autoscale đang plan trên cả DB. Backend và frontend là hai file gần như giống hệt. Provider chưa được khóa và pool không có trần.
 **File:** tạo `terraform/platform/`, `terraform/app/`, `terraform/modules/app-pool/`, `scripts/render_inventory.py`, lock file `linux_amd64` cho mỗi root; xóa các file `.tf` cũ ở `terraform/`.
 **Interface**
-- Module `app-pool`: `name`, `count_total`, `vmid_start`, `ip_start`, `cores`, `memory_mb`, `node_map`, `security_group`, `template_vmid`, `template_node`.
-- Root `app`: `backend_count`, `frontend_count`, `backend_node_map`, `frontend_node_map`, `template_vmid`, `template_node`.
+- Module `app-pool`: `name`, `hostname_prefix`, `machine_count`, `node_map`, `nodes`, và các object `network`, `pool` (lấy từ `cluster.json`), `template`. Trả về `machines` (VMID → IP).
+- Root `app`: `backend_count`, `frontend_count`, `backend_node_map`, `frontend_node_map`, `template_vmid`, `template_node`. Trả về `machines`.
 - State: `/opt/meowcloud-iac/state/platform.tfstate` và `app.tfstate`.
 - `render_inventory.py --capacity FILE --output PATH`.
 
@@ -224,6 +224,22 @@ def test_inventory_matches_the_previous_renderer(backend, frontend):
 **Test:** `fmt`, `validate`; `terraform test` với provider giả lập cho 3 và 5 máy (đúng VMID, IP, gateway), 6 máy bị từ chối; root `app` không chứa resource nào của DB, LB, observer hay tunnel.
 
 **Đặt tên:** đổi key trong `cluster.json` sang số ít (`tunnel`, `loadbalancer`, `database`) trước khi Terraform bắt đầu đọc file này.
+
+**Ghi chú khi làm**
+- So plan của code cũ và mới với cùng đầu vào (5 BE, 4 FE), endpoint giả: 68 tài nguyên, không khác thuộc tính nào. Tài nguyên còn lại của bản cũ là file inventory, giờ do `render_inventory.py` sinh.
+- `terraform test` chạy trong CI với provider giả lập: 6 test cho `app`, 4 test cho `platform`.
+- Cần Terraform 1.9 trở lên, vì giới hạn số máy được kiểm tra bằng validation tham chiếu biến khác. Kiểm tra phiên bản trên CT120 ở L1.
+- CPU và RAM của hai pool nằm trong `cluster.json`; `select_best_node.py` không còn đọc RAM bằng regex từ file `.tf`.
+- `pve_cluster_policy.py` và `destroy_db_rbd_recovery.py` đọc `platform.tfstate`, resource `database`.
+- **Không chạy workflow `01`–`04` từ `rebuild` cho tới khi từng cái được viết lại** (PR 6, 7, 11, 12): chúng vẫn trỏ vào thư mục `terraform/` cũ. `main` không bị ảnh hưởng.
+
+| Assertion cũ | Test mới |
+|---|---|
+| Mọi máy dùng `var.network_gateway`, gateway là `.1` | `every_guest_routes_through_the_gateway`, `fifth_machine_keeps_the_previous_configuration` |
+| Biến `network_gateway` không cho đổi giá trị | Bỏ biến; gateway chỉ có trong `cluster.json`, inventory được kiểm tra ở `test_network_gateway.py` |
+| DB nhận public key đã `trimspace` | `databases_keep_their_disks_and_ssh_key` |
+| Provider ghim `= 0.119.0` | `test_provider_is_locked_for_the_linux_runner` |
+| BE và FE có 1024 MiB RAM trong `.tf` | `test_backend_frontend_lxc_ram_remains_1024_mib` đọc `cluster.json`; module test kiểm tra giá trị vào plan |
 
 ### PR 4: Ansible: môi trường chung và role lõi
 

@@ -36,10 +36,10 @@ class RbdDestroyRecoveryTests(unittest.TestCase):
         state = {
             "resources": [
                 {"mode": "managed", "type": "proxmox_virtual_environment_vm",
-                 "name": "db", "instances": [
+                 "name": "database", "instances": [
                      {"attributes": {"vm_id": 271, "name": "db-01"}},
                      {"attributes": {"vm_id": 272, "name": "different"}}]},
-                {"mode": "managed", "type": "random_id", "name": "db",
+                {"mode": "managed", "type": "random_id", "name": "database",
                  "instances": [{"attributes": {"vm_id": 272, "name": "db-02"}}]},
             ]
         }

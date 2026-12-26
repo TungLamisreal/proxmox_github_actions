@@ -19,7 +19,7 @@ import sys
 from pathlib import Path
 
 PVE_HOST = "192.168.150.49"
-STATE_PATH = Path("/opt/meowcloud-iac/state/terraform.tfstate")
+STATE_PATH = Path("/opt/meowcloud-iac/state/platform.tfstate")
 DBS = {
     271: {"name": "db-01", "state_index": 0},
     272: {"name": "db-02", "state_index": 1},
@@ -102,7 +102,7 @@ def check_state_ownership():
     present = set()
     for resource in state.get("resources", []):
         if (resource.get("mode"), resource.get("type"), resource.get("name")) != (
-            "managed", "proxmox_virtual_environment_vm", "db"
+            "managed", "proxmox_virtual_environment_vm", "database"
         ):
             continue
         for instance in resource.get("instances", []):
