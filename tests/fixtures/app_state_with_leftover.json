@@ -1,0 +1,21 @@
+{
+  "version": 4,
+  "terraform_version": "1.16.6",
+  "serial": 1,
+  "lineage": "00000000-0000-0000-0000-000000000001",
+  "outputs": {},
+  "resources": [
+    {
+      "mode": "managed",
+      "type": "terraform_data",
+      "name": "leftover",
+      "provider": "provider[\"terraform.io/builtin/terraform\"]",
+      "instances": [
+        {
+          "schema_version": 0,
+          "attributes": {"id": "leftover", "input": null, "output": null, "triggers_replace": null}
+        }
+      ]
+    }
+  ]
+}

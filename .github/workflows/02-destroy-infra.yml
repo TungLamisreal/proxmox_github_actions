@@ -48,7 +48,7 @@ jobs:
     runs-on: self-hosted
     timeout-minutes: 20
     env:
-      TF_VAR_template_vmid: "0"
+      TF_VAR_template_vmid: "100"
       TF_VAR_template_node: unused
     steps:
       - uses: actions/checkout@v4

@@ -94,6 +94,13 @@ jobs:
           echo "interrupted: $INTERRUPTED"
           test "$REJECTED" = "failure false false"
           test "$INTERRUPTED" = "failure true false"
+      - name: Plan a destroy with the inputs of workflow 02
+        run: |
+          yq '.jobs.app.env | to_entries | .[] | .key + "=" + .value' .github/workflows/02-destroy-infra.yml | tee destroy.env
+          test -s destroy.env
+          cp tests/fixtures/app_state_with_leftover.json /opt/meowcloud-iac/state/app.tfstate
+          mapfile -t inputs < destroy.env
+          env "${inputs[@]}" terraform -chdir=terraform/app plan -destroy -input=false -no-color "-var-file=$PWD/capacity.json"
 
   ansible:
     name: "Ansible syntax"
