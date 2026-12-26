@@ -2,6 +2,9 @@
 from pathlib import Path
 import unittest
 
+from meowcloud.config import load_cluster
+from meowcloud.inventory import render
+
 ROOT = Path(__file__).resolve().parents[1]
 TERRAFORM = ROOT / "terraform"
 PFSENSE_GATEWAY = "192.168.150.1"
@@ -35,9 +38,8 @@ class NetworkGatewayTests(unittest.TestCase):
 
     def test_ansible_inventory_renderers_preserve_the_gateway(self):
         terraform_inventory = (TERRAFORM / "07-ansible-generator.tf").read_text()
-        scale_in_inventory = (ROOT / "scripts/scale_in_node.py").read_text()
         self.assertIn("network_gateway=${var.network_gateway}", terraform_inventory)
-        self.assertIn(f"network_gateway={PFSENSE_GATEWAY}", scale_in_inventory)
+        self.assertIn(f"network_gateway={PFSENSE_GATEWAY}\n", render(load_cluster(), 3, 3))
 
     def test_tunnel_playbook_repairs_and_verifies_the_running_route(self):
         playbook = (ROOT / "ansible/playbooks/01-setup-tunnels.yml").read_text()
