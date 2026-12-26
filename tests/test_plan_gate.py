@@ -107,3 +107,15 @@ def test_ambiguous_requests_are_refused(tmp_path, monkeypatch, arguments):
     with pytest.raises(SystemExit) as error:
         run(tmp_path, monkeypatch, plan(), *arguments)
     assert error.value.code == 2
+
+
+@pytest.mark.parametrize("changes", [[], [change(271, "delete"), change(155, "delete"), change(155, "delete", kind=FIREWALL)]])
+def test_destroy_accepts_only_deletions_of_lab_machines(changes):
+    assert violations("destroy", plan(*changes, gateways=())) == []
+
+
+@pytest.mark.parametrize("item, reason", [
+    (change(120, "delete"), "120"), (change(9001, "delete"), "9001"), (change(151, "delete", "create"), "151"),
+    (change(151, "update"), "151"), (change(None, "delete"), "None")])
+def test_destroy_refuses_anything_else(item, reason):
+    assert reason in " ".join(violations("destroy", plan(item, gateways=())))

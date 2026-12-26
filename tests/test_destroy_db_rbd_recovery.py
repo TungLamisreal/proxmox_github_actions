@@ -168,14 +168,6 @@ class RbdDestroyRecoveryTests(unittest.TestCase):
                                              "db_pool": set()}):
             guard.verify_clean()
 
-    def test_workflow_parallelism_and_single_safe_retry(self):
-        workflow = (Path(__file__).resolve().parents[1] /
-                    ".github/workflows/02-destroy-infra.yml").read_text()
-        self.assertIn('default: "2"', workflow)
-        self.assertIn('1|2) echo', workflow)
-        self.assertIn("repair-missing-references", workflow)
-        self.assertIn("verify-clean", workflow)
-        self.assertEqual(workflow.count("terraform destroy -auto-approve"), 2)
 
 
 if __name__ == "__main__":

@@ -13,12 +13,12 @@ Terraform state, the live VM type/name/tags, and a successful RBD listing.
 import argparse
 import json
 import re
-import shlex
-import subprocess
 import sys
 from pathlib import Path
 
-PVE_HOST = "192.168.150.49"
+from meowcloud.config import lab_vmids, load_cluster
+from meowcloud.proxmox import ProxmoxError, run_on_host as remote
+
 STATE_PATH = Path("/opt/meowcloud-iac/state/platform.tfstate")
 DBS = {
     271: {"name": "db-01", "state_index": 0},
@@ -41,22 +41,8 @@ DISKS = {
 DRIVE_KEY = re.compile(r"^(?:scsi\d+|virtio\d+|sata\d+|ide\d+|unused\d+|efidisk0|tpmstate0)$")
 
 
-class RecoveryError(RuntimeError):
+class RecoveryError(ProxmoxError):
     pass
-
-
-def remote(*args):
-    command = shlex.join([str(x) for x in args])
-    call = subprocess.run(
-        ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
-         "-o", "StrictHostKeyChecking=accept-new", "root@" + PVE_HOST, command],
-        capture_output=True, text=True, timeout=90, check=False,
-    )
-    if call.returncode != 0:
-        raise RecoveryError(
-            f"PVE command failed (rc={call.returncode}): {command}\n{call.stderr[-1200:]}"
-        )
-    return call.stdout.strip()
 
 
 def remote_json(*args):
@@ -192,15 +178,11 @@ def repair_missing_references():
 
 
 
-def is_meowcloud_workload_id(vmid):
-    return (vmid in {121, 131, 132, 133, 141, 142, 271, 272}
-            or 151 <= vmid <= 169 or 171 <= vmid <= 189)
-
-
 def verify_clean():
     """Postflight: do not call destroy green when guests or RBD orphan remain."""
     resources = remote_json("pvesh", "get", "/cluster/resources", "--type", "vm",
                             "--output-format", "json")
+    lab = lab_vmids(load_cluster())
     leftovers = []
     for guest in resources:
         vmid = guest.get("vmid")
@@ -208,7 +190,7 @@ def verify_clean():
             number = int(vmid)
         except (TypeError, ValueError):
             continue
-        if is_meowcloud_workload_id(number):
+        if number in lab:
             leftovers.append(f"{guest.get('type')}:{number} ({guest.get('name')})")
 
     images = rbd_images()
@@ -216,7 +198,7 @@ def verify_clean():
     for pool, disks in images.items():
         for disk in disks:
             match = re.match(r"^vm-(\d+)-", disk)
-            if match and is_meowcloud_workload_id(int(match.group(1))):
+            if match and int(match.group(1)) in lab:
                 orphans.append(f"{pool}:{disk}")
 
     if leftovers or orphans:
@@ -240,7 +222,7 @@ def main():
             repair_missing_references()
         else:
             verify_clean()
-    except (RecoveryError, subprocess.TimeoutExpired) as exc:
+    except ProxmoxError as exc:
         print(f"[STOP] {exc}", file=sys.stderr)
         return 1
     return 0

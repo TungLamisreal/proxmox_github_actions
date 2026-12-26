@@ -11,11 +11,10 @@ All mutating operations are explicitly requested by workflow 01 or 02.
 import argparse
 import json
 from pathlib import Path
-import shlex
-import subprocess
 import sys
 
-PVE_HOST = "192.168.150.49"
+from meowcloud.proxmox import ProxmoxError, run_on_host as remote
+
 NODES = ("node1", "node2", "node3")
 # Approved node-specific boot delays; preserve current PVE startup staggering.
 BOOT_DELAYS = {"node1": 30, "node2": 30, "node3": 90}
@@ -59,25 +58,8 @@ GUEST_IDENTITIES = {
 }
 
 
-class PolicyError(RuntimeError):
+class PolicyError(ProxmoxError):
     pass
-
-
-def remote(*args):
-    command = " ".join(shlex.quote(str(arg)) for arg in args)
-    result = subprocess.run(
-        [
-            "ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
-            "-o", "StrictHostKeyChecking=accept-new",
-            "root@" + PVE_HOST, command,
-        ],
-        capture_output=True, text=True, timeout=65, check=False,
-    )
-    if result.returncode != 0:
-        # No API tokens/passwords are passed in arguments.
-        raise PolicyError(f"PVE command failed (rc={result.returncode}): {command}\n"
-                          f"{result.stderr[-2000:]}")
-    return result.stdout.strip()
 
 
 def pvesh_json(*args):
@@ -462,7 +444,7 @@ def main():
                 "audit": audit, "set-startup-delay": set_startup_delay,
                 "set-guest-startup": set_guest_startup, "apply-ha": apply_ha,
             }[args.mode]()
-    except (PolicyError, subprocess.TimeoutExpired) as exc:
+    except ProxmoxError as exc:
         print(f"[STOP] {exc}", file=sys.stderr)
         sys.exit(1)
 

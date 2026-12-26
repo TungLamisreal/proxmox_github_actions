@@ -12,6 +12,9 @@ case "$ROOT" in
 esac
 
 plan_arguments=(-input=false -parallelism=1)
+if [[ "$POLICY" == destroy ]]; then
+  plan_arguments+=(-destroy)
+fi
 if [[ -n "$VAR_FILE" ]]; then
   test -s "$VAR_FILE" || {
     echo "::error::Variable file is missing or empty: $VAR_FILE"

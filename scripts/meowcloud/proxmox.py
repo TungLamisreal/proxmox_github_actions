@@ -1,10 +1,35 @@
 import json
 import os
+import shlex
 import ssl
+import subprocess
 import urllib.request
+
+from meowcloud.config import load_cluster
 
 APP_TEMPLATE_MARKER = "meowcloud-docker-clean-v2"
 APP_TEMPLATE_STORAGE = "general_pool:"
+
+
+class ProxmoxError(RuntimeError):
+    pass
+
+
+def run_on_host(*arguments):
+    cluster = load_cluster()
+    command = shlex.join(str(argument) for argument in arguments)
+    try:
+        result = subprocess.run(
+            ["ssh", "-T", "-i", cluster["ssh"]["pve_key"], "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes",
+             "-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=accept-new",
+             f"root@{cluster['network']['pve_api']}", command],
+            capture_output=True, text=True, timeout=90, check=False,
+        )
+    except subprocess.TimeoutExpired:
+        raise ProxmoxError(f"Proxmox host command timed out: {command}") from None
+    if result.returncode:
+        raise ProxmoxError(f"Proxmox host command failed (rc={result.returncode}): {command}\n{result.stderr[-2000:]}")
+    return result.stdout.strip()
 
 
 def api_get(path):
