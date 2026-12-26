@@ -191,11 +191,11 @@ README.md
 
 | Job | Input | Việc làm | Output / điều kiện xong |
 |---|---|---|---|
-| `preflight` | `cluster.json`, capacity nếu đã có | Webhook đang tắt, đủ 3 loại template, DB chưa do Patroni quản lý, pool chưa vượt baseline | VMID và node của template |
+| `preflight` | `cluster.json`, state nếu đã có | Webhook đang tắt, đủ key, đủ 3 loại template, DB chưa do Patroni quản lý, pool chưa vượt baseline, không có máy tạo dở | VMID và node của template |
 | `platform` | `cluster.json` | Plan → gate → apply root `platform` | DB, LB, observer, tunnel đã tạo |
 | `app` | Template, baseline trong `cluster.json` | Plan → gate → apply root `app` | Backend, frontend đã tạo |
-| `configure` | Inventory tự sinh | Chờ SSH, chạy role database, tạo DB và user cho app (`bootstrap_meowcrud.py`), rồi role backend, frontend, loadbalancer | Ansible không lỗi |
-| `verify` | VIP | Kiểm tra `/`, `/lb-status`, `/api/health`, rồi ghi capacity và release baseline | Cả ba trả lời đúng |
+| `configure` | Inventory tự sinh | Chờ SSH, chạy role database, tạo DB và user cho app (`bootstrap_meowcrud.py`), chọn bản baseline, rồi role backend, frontend, loadbalancer | Ansible không lỗi |
+| `verify` | VIP | Kiểm tra `/`, `/lb-status`, `/api/health` và định danh từng máy, rồi ghi capacity | Cả ba trả lời đúng |
 
 Sau 01, `/` là trang mặc định của Nginx. Giao diện MeowCloud chỉ có sau khi 05 deploy.
 
@@ -208,7 +208,7 @@ Sau 01, `/` là trang mặc định của Nginx. Giao diện MeowCloud chỉ có
 | Job | Thay đổi gì | Lỗi có thể gặp | Phát hiện bằng gì | Phương án | Tự động / thủ công |
 |---|---|---|---|---|---|
 | 01 platform, app | VM, LXC, firewall | Apply dở dang | `attempted` và không `applied` | Fail-closed, giữ state, in tài nguyên đã đổi | Thủ công |
-| 01 configure | Cấu hình guest | SSH hoặc apt tạm lỗi | Ansible recap | Retry có giới hạn | Tự động |
+| 01 configure | Cấu hình guest | SSH hoặc dịch vụ chưa sẵn sàng | Ansible recap | Chờ SSH và healthcheck có giới hạn; hết hạn thì dừng, chạy lại workflow được | Tự động, rồi thủ công |
 | 01 ha-policy | HA rule của PVE | API lỗi | Đọc lại policy | Fail-closed | Thủ công |
 | 01 security-monitoring | Loki/Alloy, log của PVE | Playbook lỗi | Ansible recap | Fail-closed; job tùy chọn, hiện cảnh báo | Thủ công |
 | 02 destroy | Toàn bộ workload | RBD thiếu reference | State còn tài nguyên | Retry đúng một lần như hiện tại | Tự động |

@@ -6,7 +6,7 @@ import argparse
 import ssl
 import urllib.request
 
-from meowcloud.config import load_cluster, vmid as guest_vmid
+from meowcloud.config import baseline_capacity, load_cluster, vmid as guest_vmid
 from meowcloud.state import StateError, read_json, write_json_atomic
 
 STATE_FILE = "/opt/meowcloud-iac/state/autoscale.tfvars.json"
@@ -40,13 +40,7 @@ def fetch_proxmox_nodes(api_url, token_id, token_secret):
 def load_current_state(state_file):
     if os.path.exists(state_file):
         return read_json(state_file)
-    groups = load_cluster()["groups"]
-    return {
-        "backend_count": groups["backend"]["baseline"],
-        "frontend_count": groups["frontend"]["baseline"],
-        "backend_node_map": {},
-        "frontend_node_map": {}
-    }
+    return baseline_capacity(load_cluster())
 
 def count_existing_scaled_containers(state, pve_nodes):
     """Đếm số lượng LXC sinh thêm (Auto-scale) đang được gán trên từng Node."""

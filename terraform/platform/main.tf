@@ -21,10 +21,17 @@ provider "proxmox" {
   ssh {
     agent       = false
     username    = "root"
-    private_key = file(var.ssh_private_key_path)
+    private_key = file(coalesce(var.ssh_private_key_path, local.cluster.ssh.pve_key))
   }
 }
 
 locals {
   cluster = jsondecode(file("${path.module}/../../config/cluster.json"))
+
+  ssh_public_key = trimspace(file(coalesce(var.ssh_public_key_path, "${local.cluster.ssh.guest_key}.pub")))
+
+  archives = {
+    for group, name in local.cluster.templates.archives :
+    group => "${local.cluster.templates.storage}:vztmpl/${name}"
+  }
 }

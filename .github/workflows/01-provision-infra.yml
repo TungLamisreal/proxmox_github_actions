@@ -1,45 +1,7 @@
-# ==============================================================================
-# FILE: .github/workflows/01-provision-infra.yml
-# CHỨC NĂNG: Cấp phát hạ tầng MeowCloud từ Golden Images & Đo lường tốc độ triển khai
-# ==============================================================================
-name: "01 - Provision MeowCloud Infrastructure"
+name: "01 - Provision infrastructure"
 
 on:
   workflow_dispatch:
-    inputs:
-      backend_count:
-        description: "Số lượng LXC Backend khởi tạo (Mặc định: 3)"
-        required: true
-        default: "3"
-        type: string
-      frontend_count:
-        description: "Số lượng LXC Frontend khởi tạo (Mặc định: 3)"
-        required: true
-        default: "3"
-        type: string
-      db_count:
-        description: "Số lượng KVM Database khởi tạo (Mặc định: 2)"
-        required: true
-        default: "2"
-        type: string
-      tf_parallelism:
-        description: "Số luồng Terraform chạy song song (Khuyên dùng: 1 để tránh cfs-lock)"
-        required: true
-        default: "1"
-        type: string
-      initial_app_release:
-        description: "Day-0 application: baseline (clean demo) or pinned (resume a published release)"
-        required: true
-        default: "baseline"
-        type: choice
-        options:
-          - baseline
-          - pinned
-      skip_security_monitoring:
-        description: "Skip optional Loki/Alloy auto-reinstall on CT121"
-        required: false
-        default: false
-        type: boolean
 
 concurrency:
   group: meowcloud-iac-state
@@ -47,407 +9,115 @@ concurrency:
 
 permissions:
   contents: read
-  packages: read
 
 env:
   TF_VAR_proxmox_api_url: ${{ secrets.PROXMOX_API_URL }}
   TF_VAR_proxmox_api_token_id: ${{ secrets.PROXMOX_API_TOKEN_ID }}
   TF_VAR_proxmox_api_token_secret: ${{ secrets.PROXMOX_API_TOKEN_SECRET }}
-  TF_VAR_network_gateway: "192.168.150.1"
-  CLOUDFLARE_TUNNEL_TOKEN: ${{ secrets.CLOUDFLARE_TUNNEL_TOKEN }}
-  ANSIBLE_FORCE_COLOR: "1"
-  GHCR_USERNAME: ${{ github.actor }}
-  GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-  PVE_HOST: "192.168.150.49"
 
 jobs:
-  provision-and-configure:
-    name: "Deploy from Golden Images & Benchmark"
+  preflight:
+    name: "Check prerequisites"
     runs-on: self-hosted
-    timeout-minutes: 45
+    timeout-minutes: 5
+    outputs:
+      template_vmid: ${{ steps.check.outputs.template_vmid }}
+      template_node: ${{ steps.check.outputs.template_node }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: check
+        run: python3 scripts/provision_preflight.py --github-output "$GITHUB_OUTPUT"
+
+  platform:
+    name: "Create fixed machines"
+    needs: [preflight]
+    runs-on: self-hosted
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/terraform-apply
+        with:
+          root: platform
+          policy: no-delete
+
+  app:
+    name: "Create backend and frontend machines"
+    needs: [preflight, platform]
+    runs-on: self-hosted
+    timeout-minutes: 20
     env:
-      INITIAL_APP_RELEASE: ${{ inputs.initial_app_release }}
-
+      TF_VAR_template_vmid: ${{ needs.preflight.outputs.template_vmid }}
+      TF_VAR_template_node: ${{ needs.preflight.outputs.template_node }}
     steps:
-      - name: "0. Abort if autoscale webhook is active"
-        run: |
-          set -euo pipefail
-          if systemctl is-active --quiet meowcloud-webhook.service; then
-            echo "::error::Autoscale webhook is ACTIVE. Stop it on CT120 before 01/02."
-            exit 1
-          fi
-          echo "[PASS] Autoscale webhook is not active"
+      - uses: actions/checkout@v4
+      - run: python3 scripts/write_baseline_capacity.py --output "$RUNNER_TEMP/capacity.json"
+      - uses: ./.github/actions/terraform-apply
+        with:
+          root: app
+          policy: no-delete
+          var-file: ${{ runner.temp }}/capacity.json
 
-      - name: "1. Checkout Repository"
-        uses: actions/checkout@v4
-
-      - name: "2. Pre-flight Check (State Dir, SSH Key, Vault & Golden Images)"
-        run: |
-          set -euo pipefail
-          case "$INITIAL_APP_RELEASE" in
-            baseline|pinned) echo "Day-0 app mode: $INITIAL_APP_RELEASE" ;;
-            *) echo "::error::Invalid initial_app_release"; exit 1 ;;
-          esac
-          echo "=== [1] Kiểm tra thư mục Terraform State & Khóa SSH ==="
-          sudo mkdir -p /opt/meowcloud-iac/state
-          sudo chown -R "$(whoami):$(whoami)" /opt/meowcloud-iac
-
-          # Keep ONE canonical runner identity for Terraform, Ansible, PVE SSH
-          # and bootstrap_meowcrud.py. Do not depend on the shell's HOME.
-          SSH_KEY_DIR="/home/github-runner/.ssh"
-          SSH_KEY_PATH="$SSH_KEY_DIR/id_ed25519"
-          install -d -m 0700 "$SSH_KEY_DIR"
-          if [ -n "${{ secrets.SSH_PRIVATE_KEY }}" ]; then
-            printf '%s\n' "${{ secrets.SSH_PRIVATE_KEY }}" > "$SSH_KEY_PATH"
-            chmod 600 "$SSH_KEY_PATH"
-          elif [ ! -s "$SSH_KEY_PATH" ]; then
-            echo "::error::Missing canonical runner SSH key at $SSH_KEY_PATH"
-            exit 1
-          fi
-          test -r "$SSH_KEY_PATH"
-          ssh-keygen -y -f "$SSH_KEY_PATH" > "$SSH_KEY_PATH.pub"
-          chmod 644 "$SSH_KEY_PATH.pub"
-          echo "[PASS] Canonical runner SSH identity and public key available"
-
-          echo "=== [2] Kiểm tra mật khẩu giải mã Ansible Vault ==="
-          if [ -n "${{ secrets.ANSIBLE_VAULT_PASSWORD }}" ]; then
-            echo "${{ secrets.ANSIBLE_VAULT_PASSWORD }}" > ~/.vault_pass
-            chmod 600 ~/.vault_pass
-          elif [ ! -f ~/.vault_pass ]; then
-            echo "ERROR: Thiếu ~/.vault_pass hoặc Secret ANSIBLE_VAULT_PASSWORD!"
-            exit 1
-          fi
-
-          echo "=== [3] Kiểm tra sự tồn tại của các Golden Images ==="
-          SSH_CMD="ssh -o StrictHostKeyChecking=no -i /home/github-runner/.ssh/id_ed25519 root@${PVE_HOST}"
-
-          # Kiểm tra Base LXC (Tarball trên CephFS)
-          $SSH_CMD "test -f /mnt/pve/shared-fs/template/cache/meowcloud-lxc-base-debian12-v2.tar.zst" || {
-            echo "ERROR: Thiếu meowcloud-lxc-base-debian12-v2.tar.zst!"
-            exit 1
-          }
-
-          for role in lb observer tunnel; do
-            $SSH_CMD "test -s /mnt/pve/shared-fs/template/cache/meowcloud-lxc-${role}-debian12-v2.tar.zst" || {
-              echo "ERROR: Missing clean role archive $role. Run workflow 00."; exit 1;
-            }
-          done
-
-          # Chọn template theo ưu tiên 9100 -> 9101 -> 9102.
-          # Bộ chọn kiểm tra node online, template flag, SSH-bootstrap marker
-          # và rootfs trên general_pool trước khi Terraform được phép chạy.
-          echo "=== Chọn LXC Docker Template hợp lệ (9100 -> 9101 -> 9102) ==="
-          TEMPLATE_SELECTION="$RUNNER_TEMP/lxc-template-selection.json"
-
-          python3 scripts/select_lxc_template.py > "$TEMPLATE_SELECTION" || {
-            echo "ERROR: Không có template LXC Docker hợp lệ trên node online."
-            echo "Chưa chạy Terraform; kiểm tra workflow 00 và Proxmox cluster."
-            exit 1
-          }
-
-          jq -r '"OK: Chọn template VMID \(.vm_id) trên node \(.node_name)"' \
-            "$TEMPLATE_SELECTION"
-
-          # Kiểm tra file cấu hình KVM được đồng bộ trên toàn cụm Cluster
-          for vmid in 9001 9002 9003; do
-            $SSH_CMD "ls /etc/pve/nodes/*/qemu-server/${vmid}.conf" >/dev/null 2>&1 || {
-              echo "ERROR: Thiếu KVM Template $vmid! Hãy chạy workflow 00-build-golden-images.yml trước."
-              exit 1
-            }
-          done
-          echo "OK: Đầy đủ tất cả Golden Images (Base LXC, Docker LXC 9100, KVM DB)!"
-
-      - name: "2b. Enforce desired 30s/30s/90s PVE per-node boot staggering"
-        run: |
-          set -euo pipefail
-          python3 scripts/pve_cluster_policy.py --mode set-startup-delay
-
-      - name: "3. Start Benchmark Timer, Detect AI Scale & Terraform Apply"
-        working-directory: ./terraform
-        run: |
-          TOTAL_START=$(date +%s)
-          TF_START=$(date +%s)
-          echo "TOTAL_START=$TOTAL_START" >> $GITHUB_ENV
-          echo "TF_START=$TF_START" >> $GITHUB_ENV
-
-          BACKEND_CNT="${{ github.event.inputs.backend_count || '3' }}"
-          FRONTEND_CNT="${{ github.event.inputs.frontend_count || '3' }}"
-          DB_CNT="${{ github.event.inputs.db_count || '2' }}"
-          # Unified DB06 requires two persistent PGDATA owners and one Observer voter.
-          if [ "$DB_CNT" != "2" ]; then
-            echo "::error::Database HA needs db_count=2 in Workflow 01."
-            exit 1
-          fi
-          PARALLEL="${{ github.event.inputs.tf_parallelism || '1' }}"
-          SSH_CMD="ssh -o StrictHostKeyChecking=no -i /home/github-runner/.ssh/id_ed25519 root@${PVE_HOST}"
-
-          echo "=== Kiểm tra chống phân mảnh do AI Auto-scale ==="
-          # Đếm số lượng cấu hình LXC Backend (VMID 151+) hiện có trên toàn cụm
-          ACTUAL_BE_COUNT=$($SSH_CMD "ls -1 /etc/pve/nodes/*/lxc/ | grep -E '^15[1-9]\.conf$' | wc -l" || echo "$BACKEND_CNT")
-
-          # Never silently increase declared day-0 capacity based on leftovers.
-          # Clean replay must be deterministic; drift needs explicit remediation.
-          if [ "$ACTUAL_BE_COUNT" -gt "$BACKEND_CNT" ]; then
-            echo "::error::Actual Backend LXC count ($ACTUAL_BE_COUNT) exceeds requested ($BACKEND_CNT). Scale-in or reconcile before running 01."
-            exit 1
-          fi
-
-          echo "BASELINE_BACKEND_CNT=$BACKEND_CNT" >> "$GITHUB_ENV"
-          echo "BASELINE_FRONTEND_CNT=$FRONTEND_CNT" >> "$GITHUB_ENV"
-          echo "BASELINE_DB_CNT=$DB_CNT" >> "$GITHUB_ENV"
-
-          terraform init -input=false
-          terraform validate
-
-          # Plan first. Never let Day-0 implicitly destroy or replace workloads.
-          TFPLAN="$RUNNER_TEMP/meowcloud-day0.tfplan"
-          terraform plan -input=false -parallelism="${PARALLEL}" \
-            -var="backend_count=${BACKEND_CNT}" \
-            -var="frontend_count=${FRONTEND_CNT}" \
-            -var="db_count=${DB_CNT}" -out="$TFPLAN"
-          terraform show -json "$TFPLAN" | python3 -c '
-          import json, sys
-          plan = json.load(sys.stdin)
-          prohibited = []
-          for item in plan.get("resource_changes", []):
-              actions = item.get("change", {}).get("actions", [])
-              if "delete" in actions and item.get("address") != "local_file.ansible_inventory":
-                  prohibited.append((item.get("address"), actions))
-          if prohibited:
-              for address, actions in prohibited:
-                  print(f"[BLOCK] Day-0 plan would delete/replace: {address} actions={actions}", file=sys.stderr)
-              sys.exit(1)
-          print("[PASS] Day-0 plan contains no workload delete/replacement.")
-
-          expected_gateway = "192.168.150.1"
-          routed_guests = []
-          for item in plan.get("planned_values", {}).get("root_module", {}).get("resources", []):
-              values = item.get("values", {})
-              try:
-                  gateway = values["initialization"][0]["ip_config"][0]["ipv4"][0]["gateway"]
-              except (KeyError, IndexError, TypeError):
-                  continue
-              routed_guests.append((item.get("address"), gateway))
-          invalid_gateways = [
-              (address, gateway)
-              for address, gateway in routed_guests
-              if gateway != expected_gateway
-          ]
-          if not routed_guests or invalid_gateways:
-              for address, gateway in invalid_gateways:
-                  print(f"[BLOCK] {address} plans gateway {gateway!r}; expected {expected_gateway}.", file=sys.stderr)
-              if not routed_guests:
-                  print("[BLOCK] Terraform plan contains no routed MeowCloud guests.", file=sys.stderr)
-              sys.exit(1)
-          print(f"[PASS] All {len(routed_guests)} routed guests plan pfSense gateway {expected_gateway}.")
-          '
-          terraform apply -input=false -parallelism="${PARALLEL}" "$TFPLAN"
-          rm -f "$TFPLAN"
-
-          TF_END=$(date +%s)
-          echo "TF_DURATION=$((TF_END - TF_START))" >> $GITHUB_ENV
-
-      - name: "3b. Publish fresh Terraform-generated runtime inventory"
-        run: |
-          set -euo pipefail
-          test -s ./ansible/inventory.ini || {
-            echo "::error::Terraform generated no ansible/inventory.ini"; exit 1;
-          }
-          install -m 0644 ./ansible/inventory.ini /opt/meowcloud-iac/ansible/inventory.ini
-          echo "Published current day-0 inventory for workflows 03/04/05."
-
-      - name: "4. Wait for All LXC/KVM Nodes SSH Readiness"
-        working-directory: ./ansible
-        run: |
-          ANS_START=$(date +%s)
-          echo "ANS_START=$ANS_START" >> $GITHUB_ENV
-          cat ./inventory.ini
-          ansible all -m wait_for_connection -a "delay=3 timeout=300"
-
-      - name: "5. [Tier 1] Configure Database KVM Cluster (05-setup-database.yml)"
-        working-directory: ./ansible
-        run: |
-          # Managed by update_meowcloud_ansible_runtime.sh
-          export HOME="/home/github-runner"
-          export PATH="/home/github-runner/.venvs/ansible-2.21/bin:$PATH"
-          export LANG="C.UTF-8"
-          export LC_ALL="C.UTF-8"
-
-          ansible-playbook playbooks/05-setup-database.yml
-
-      - name: "5b. Idempotently bootstrap isolated CRUD role/database on new DB primary"
-        run: |
-          set -euo pipefail
-          # Reuses protected CT120 credentials when present; creates role/database
-          # on a newly provisioned DB VM without app tables or migrations.
-          python3 scripts/bootstrap_meowcrud.py --confirm CREATE_MEOWCLOUD_DEMO_DB
-          # App state now points at writer VIP .100; :5432 becomes available
-          # only after the unified 06 DB HA pipeline deploys HAProxy.
-          python3 scripts/db_ha_vip.py --check
-
-      - name: "6. [Tier 2] Configure Backend API Elastic Pool (03-setup-backend.yml)"
-        working-directory: ./ansible
-        run: |
-          # Managed by update_meowcloud_ansible_runtime.sh
-          export HOME="/home/github-runner"
-          export PATH="/home/github-runner/.venvs/ansible-2.21/bin:$PATH"
-          export LANG="C.UTF-8"
-          export LC_ALL="C.UTF-8"
-
-          if [ "$INITIAL_APP_RELEASE" = "baseline" ]; then
-            # Explicit override: stale app-release.json must NOT resurrect v2 after destroy.
-            ansible-playbook playbooks/03-setup-backend.yml -e backend_image=meow-backend:latest
-          else
-            ansible-playbook playbooks/03-setup-backend.yml
-          fi
-
-      - name: "7. [Tier 3] Configure Web Frontend Elastic Pool (04-setup-frontend.yml)"
-        working-directory: ./ansible
-        run: |
-          # Managed by update_meowcloud_ansible_runtime.sh
-          export HOME="/home/github-runner"
-          export PATH="/home/github-runner/.venvs/ansible-2.21/bin:$PATH"
-          export LANG="C.UTF-8"
-          export LC_ALL="C.UTF-8"
-
-          if [ "$INITIAL_APP_RELEASE" = "baseline" ]; then
-            ansible-playbook playbooks/04-setup-frontend.yml -e frontend_image=nginx:alpine
-          else
-            ansible-playbook playbooks/04-setup-frontend.yml
-          fi
-
-      - name: "8. [Tier 4] Configure HA Load Balancers & Keepalived VIP (02-setup-lb.yml)"
-        working-directory: ./ansible
-        run: |
-          # Managed by update_meowcloud_ansible_runtime.sh
-          export HOME="/home/github-runner"
-          export PATH="/home/github-runner/.venvs/ansible-2.21/bin:$PATH"
-          export LANG="C.UTF-8"
-          export LC_ALL="C.UTF-8"
-
-          ansible-playbook playbooks/02-setup-lb.yml
-
-      - name: "9. [Tier 5] Configure Cloudflare Tunnels Ingress (01-setup-tunnels.yml)"
-        working-directory: ./ansible
-        run: |
-          # Managed by update_meowcloud_ansible_runtime.sh
-          export HOME="/home/github-runner"
-          export PATH="/home/github-runner/.venvs/ansible-2.21/bin:$PATH"
-          export LANG="C.UTF-8"
-          export LC_ALL="C.UTF-8"
-
-          ansible-playbook playbooks/01-setup-tunnels.yml
-
-      - name: "10. [Tier 6] Configure Observer Monitoring Stack (06-setup-observer.yml)"
-        working-directory: ./ansible
-        run: |
-          # Managed by update_meowcloud_ansible_runtime.sh
-          export HOME="/home/github-runner"
-          export PATH="/home/github-runner/.venvs/ansible-2.21/bin:$PATH"
-          export LANG="C.UTF-8"
-          export LC_ALL="C.UTF-8"
-
-          # Deploy actual LXC cgroup CPU metric before the observer begins scraping it.
-          ansible-playbook playbooks/08-setup-lxc-cpu-exporter.yml
-          ansible-playbook playbooks/06-setup-observer.yml
-          ANS_END=$(date +%s)
-          echo "ANS_DURATION=$((ANS_END - ANS_START))" >> $GITHUB_ENV
-
-      - name: "11. Post-Deployment Verification (Identity, VIP & Healthchecks)"
-        working-directory: ./ansible
-        run: |
-          echo "=== [1] Kiểm tra định danh độc lập (machine-id & IP) trên toàn bộ các máy ==="
-          # shellcheck disable=SC1083
-          ansible all -m shell -a "echo -n 'Host: $(hostname) | IP: $(hostname -I | awk \"{print \$1}\") | Machine-ID: ' && cat /etc/machine-id"
-
-          echo "=== [1b] Verify MeowCloud Frontend content instead of Nginx default page ==="
-          if [ "$INITIAL_APP_RELEASE" = "baseline" ]; then
-            curl -fsS http://192.168.150.100/ | grep 'Welcome to nginx!' >/dev/null
-          else
-            curl -fsS http://192.168.150.100/ | grep 'MeowCloud Elastic Infrastructure' >/dev/null
-          fi
-
-          echo "=== [2] Kiểm tra phản hồi từ Keepalived VIP (192.168.150.100) ==="
-          curl -f -s http://192.168.150.100/lb-status
-          curl -f -s http://192.168.150.100/api/health
-          echo ""
-
-          echo "=== [3] Service isolation check ==="
-          ansible-playbook playbooks/07-service-isolation.yml
-          echo "=== [4] Publish validated initial app release ==="
-          if [ "$INITIAL_APP_RELEASE" = "baseline" ]; then
-            # Leave versioned v1/v2 snapshots untouched for later 05R replay.
-            python3 ../scripts/demo_release.py publish --target baseline --confirm PUBLISH-VERIFIED-RELEASE
-          else
-            echo "Preserving previously published app-release.json (pinned mode)."
-          fi
-          echo "=== [5] Baseline autoscale state ==="
-          mkdir -p /opt/meowcloud-iac/state
-          jq -n --argjson be "$BASELINE_BACKEND_CNT" --argjson fe "$BASELINE_FRONTEND_CNT" \
-            '{backend_count:$be, frontend_count:$fe, backend_node_map:{}, frontend_node_map:{}}' \
-            > /opt/meowcloud-iac/state/autoscale.tfvars.json
-          chmod 600 /opt/meowcloud-iac/state/autoscale.tfvars.json
-
-          TOTAL_END=$(date +%s)
-          TOTAL_DURATION=$((TOTAL_END - TOTAL_START))
-
-          echo "## 📊 Kết quả Đo lường Thời gian Triển khai (Packer Golden Images)" >> $GITHUB_STEP_SUMMARY
-          echo "| Giai đoạn | Thời gian thực thi (Giây) |" >> $GITHUB_STEP_SUMMARY
-          echo "| :--- | :---: |" >> $GITHUB_STEP_SUMMARY
-          echo "| **1. Terraform Provisioning (Clone Golden Images + Firewall)** | **${TF_DURATION}s** |" >> $GITHUB_STEP_SUMMARY
-          echo "| **2. Ansible Service Configuration (6 Tiers + Wait SSH)** | **${ANS_DURATION}s** |" >> $GITHUB_STEP_SUMMARY
-          echo "| **Tổng thời gian hoàn tất (End-to-End)** | **${TOTAL_DURATION}s** |" >> $GITHUB_STEP_SUMMARY
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "NEXT: Run Workflow 06 mode bootstrap-ha (PostgreSQL replication -> etcd -> Patroni -> writer VIP), then Workflow 05/03/04." >> "$GITHUB_STEP_SUMMARY"
-          echo "The Day-0 Backend DB endpoint is .100 and may report DB DOWN until Workflow 06 completes." >> "$GITHUB_STEP_SUMMARY"
-
-      - name: "11b. Restore DB VM-specific startup order without changing CT120"
-        run: |
-          set -euo pipefail
-          python3 scripts/pve_cluster_policy.py --mode set-guest-startup
-
-      - name: "12. Register HA Manager and non-strict affinity for Observer, both DBs and both LBs"
-        run: |
-          set -euo pipefail
-          python3 scripts/pve_cluster_policy.py --mode apply-ha
-          python3 scripts/pve_cluster_policy.py --mode audit
-
-  security-monitoring:
-    # This job runs only AFTER the original Day-0 job succeeds.
-    # Never make a logging stack failure invalidate a green 01 provision run.
-    name: "Optional Security Monitoring (CT121)"
-    needs: provision-and-configure
-    if: ${{ !inputs.skip_security_monitoring }}
+  configure:
+    name: "Install services"
+    needs: [app]
     runs-on: self-hosted
-    timeout-minutes: 15
-    continue-on-error: true
-    permissions:
-      contents: read
+    timeout-minutes: 30
     steps:
-      - name: "Checkout security monitoring code"
-        uses: actions/checkout@v4
-
-      - name: "Reinstall Loki/Alloy dashboard and PVE firewall syslog forwarders"
-        working-directory: ./ansible
-        shell: bash
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/ansible-env
+      - name: Render the inventory
         run: |
-          set -uo pipefail
-          export HOME=/home/github-runner
-          export PATH="/home/github-runner/.venvs/ansible-2.21/bin:$PATH"
-          inventory=/opt/meowcloud-iac/ansible/inventory.ini
-          if [ ! -s "$inventory" ]; then
-            echo "::error::Security Monitoring not installed: canonical Terraform inventory missing."
-            echo "### Security Monitoring: FAILED (inventory missing)" >> "$GITHUB_STEP_SUMMARY"
-            exit 1
-          fi
-          # Install on CT121; also opt into existing 3 PVE firewall-log
-          # forwarders. Never change PVE firewall policies, Ceph or HA.
-          if ansible-playbook -i "$inventory" playbooks/29-setup-security-monitoring.yml \
-            -e security_install_pve_forwarders=true; then
-            echo "### Security Monitoring: Loki/Alloy/dashboard + 3 PVE log forwarders configured" >> "$GITHUB_STEP_SUMMARY"
-            echo "Verify UDP 5514/5515 sg_observer allows and pfSense Remote Syslog still exist." >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "::warning::Security Monitoring setup FAILED or partially completed; core 01 provisioning is unaffected. Inspect this job and playbook 29 before relying on Security Dashboard."
-            echo "### Security Monitoring: FAILED / partially installed; check logs and rerun playbook 29 after diagnosis" >> "$GITHUB_STEP_SUMMARY"
-            exit 1
-          fi
+          python3 scripts/write_baseline_capacity.py --output "$RUNNER_TEMP/capacity.json"
+          python3 scripts/render_inventory.py --capacity "$RUNNER_TEMP/capacity.json" --output ansible/inventory.ini
+      - name: Wait for SSH on every machine
+        working-directory: ansible
+        run: ansible all -m ansible.builtin.wait_for_connection -a "timeout=300"
+      - name: Install PostgreSQL
+        working-directory: ansible
+        run: ansible-playbook playbooks/deploy/platform.yml
+      - name: Create the application database and user
+        run: python3 scripts/bootstrap_meowcrud.py --confirm CREATE_MEOWCLOUD_DEMO_DB
+      - name: Select the baseline release
+        run: python3 scripts/demo_release.py publish --target baseline --confirm PUBLISH-VERIFIED-RELEASE
+      - name: Install backend, frontend and load balancers
+        working-directory: ansible
+        run: ansible-playbook playbooks/deploy/app.yml
+
+  verify:
+    name: "Verify the service"
+    needs: [configure]
+    runs-on: self-hosted
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/ansible-env
+      - name: Request every public path through the VIP
+        run: |
+          vip=$(jq -er .network.vip config/cluster.json)
+          for path in / /lb-status /api/health; do
+            curl -fsS --max-time 5 --retry 5 --retry-delay 2 --retry-connrefused -o /dev/null "http://$vip$path"
+            echo "OK: $path"
+          done
+      - name: Check that every machine has its own identity
+        run: |
+          python3 scripts/write_baseline_capacity.py --output "$RUNNER_TEMP/capacity.json"
+          python3 scripts/render_inventory.py --capacity "$RUNNER_TEMP/capacity.json" --output ansible/inventory.ini
+          cd ansible
+          ansible-playbook playbooks/checks/identity.yml
+      - name: Record the verified capacity
+        run: python3 scripts/write_baseline_capacity.py --output /opt/meowcloud-iac/state/autoscale.tfvars.json
+
+  summary:
+    name: "Summary"
+    if: always()
+    needs: [preflight, platform, app, configure, verify]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require every job to succeed
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: >-
+          python3 scripts/workflow_summary.py --results "$RESULTS"
+          --required preflight platform app configure verify

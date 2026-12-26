@@ -21,12 +21,6 @@ class NetworkGatewayTests(unittest.TestCase):
         self.assertIn("ip -4 route get 1.1.1.1", playbook)
         self.assertIn(PFSENSE_GATEWAY, playbook)
 
-    def test_provision_workflow_pins_and_checks_the_gateway(self):
-        workflow = (ROOT / ".github/workflows/01-provision-infra.yml").read_text()
-        self.assertIn(f'TF_VAR_network_gateway: "{PFSENSE_GATEWAY}"', workflow)
-        self.assertIn('expected_gateway = "192.168.150.1"', workflow)
-        self.assertIn("invalid_gateways", workflow)
-
     def test_generated_plan_artifacts_are_not_committed(self):
         self.assertFalse((TERRAFORM / "tfplan_scale_in").exists())
         self.assertFalse((TERRAFORM / "tfplan_scale_in.json").exists())

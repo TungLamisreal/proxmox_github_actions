@@ -74,8 +74,8 @@
 | | 2 | `cluster.json` và package Python dùng chung | Xong (PR 53) |
 | Dựng và xóa | 3 | Terraform: hai state, module `app-pool` | Xong (PR 54) |
 | | 4 | Ansible: môi trường chung và role lõi | Xong (PR 55) |
-| | 5 | Action `terraform-apply` và gate | Code xong ở local; chờ PR |
-| | 6 | **Workflow 01, lõi** | Chưa làm |
+| | 5 | Action `terraform-apply` và gate | Xong (PR 56) |
+| | 6 | **Workflow 01, lõi** | Code xong ở local; chờ PR |
 | | 7 | **Workflow 02** → lab L1 | Chưa làm |
 | | 8 | Workflow 01, phần phụ | Chưa làm |
 | Database | 9 | **Workflow 06** → lab L2 | Chưa làm |
@@ -302,6 +302,29 @@ def test_inventory_matches_the_previous_renderer(backend, frontend):
 **Sửa bug:** `01:361` kiểm tra định danh nhưng `$(hostname)` chạy trên runner, nên mọi máy đều in tên CT120.
 **Test:** thiếu từng loại template, pool backend hoặc frontend đang lớn hơn baseline, webhook đang bật, có marker Patroni, DB có nhưng không SSH được, job bắt buộc bị skip.
 **Xong khi:** chạy trên lab, `/`, `/lb-status`, `/api/health` qua VIP trả lời đúng; chạy lại lần hai thì plan không có thay đổi.
+
+**Ghi chú khi làm**
+- `provision_preflight.py --github-output FILE` ghi `template_vmid`, `template_node`, và liệt kê mọi vấn đề trong một lần chạy. Kiểm tra template qua API Proxmox, không SSH vào host. Logic chọn template chuyển vào `scripts/meowcloud/proxmox.py`; `select_lxc_template.py` đã xóa, chỉ `01` cũ gọi nó.
+- Kiểm tra máy tạo dở: máy có trên Proxmox nhưng không có trong state, hoặc bị đánh dấu `tainted`. Workflow nêu VMID và cách xử lý, không tự xóa.
+- Kiểm tra vượt baseline dựa vào máy thật trên Proxmox, không dựa vào file capacity: `02` cũ để lại file này sau khi xóa cụm.
+- **Bỏ lựa chọn `pinned`:** ứng dụng chỉ deploy được sau `06`, và sau `06` thì `01` bị chặn vì DB do Patroni quản lý. `01` luôn dùng bản baseline.
+- **Không còn ghi SSH key và mật khẩu Vault từ GitHub secret ra đĩa.** Hai file phải có sẵn trên CT120; thiếu thì `preflight` dừng.
+- **Không còn chép inventory sang `/opt/meowcloud-iac/ansible`.** Workflow `03`–`06` bản cũ cần file đó, nên chưa chạy được sau `01` mới. PR 9–12 tự sinh inventory.
+- Kiểm tra định danh giờ chạy trên từng máy và làm đỏ workflow khi trùng `machine-id` hoặc sai IP. Bản cũ chỉ in ra.
+- Đường dẫn SSH key và tên template chuyển vào `cluster.json`. So plan trước và sau: 32 và 28 tài nguyên, không khác biệt.
+
+**Chuẩn bị trên CT120 trước L1**
+1. Tạo key `/home/github-runner/.ssh/id_ed25519_pve` và cho phép nó trên ba Proxmox host, chỉ từ `192.168.150.20`.
+2. Có sẵn `id_ed25519`, `id_ed25519.pub`, `.vault_pass` của user `github-runner`.
+3. Terraform 1.9 trở lên; thư mục `/opt/meowcloud-iac/state` ghi được bởi `github-runner`.
+4. Cụm cũ đã xóa bằng `02` từ `main`.
+
+| Assertion cũ | Test mới |
+|---|---|
+| `01` ghim gateway và kiểm tra trong plan | `test_every_guest_must_use_the_cluster_gateway` |
+| `01` sinh public key từ private key | `test_missing_ssh_key_is_named` (file phải có sẵn) |
+| `01` chép inventory cho workflow khác | Bỏ, vì inventory được sinh lại ở từng workflow; `test_inventory_follows_the_recorded_capacity` |
+| Marker template có trong `select_lxc_template.py` | `test_unusable_app_template_is_refused` |
 
 ### PR 7: Workflow 02
 

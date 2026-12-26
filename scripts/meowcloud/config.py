@@ -18,6 +18,21 @@ def address(cluster, group, index):
     return f"{cluster['network']['prefix']}.{cluster['groups'][group]['first_host'] + index}"
 
 
+def elastic_vmids(cluster):
+    return {
+        vmid(cluster, pool, index)
+        for pool in POOLS
+        for index in range(cluster["groups"][pool]["baseline"], cluster["groups"][pool]["max"])
+    }
+
+
+def baseline_capacity(cluster):
+    return {
+        **{f"{pool}_count": cluster["groups"][pool]["baseline"] for pool in POOLS},
+        **{f"{pool}_node_map": {} for pool in POOLS},
+    }
+
+
 def load_cluster(path=DEFAULT_PATH):
     try:
         cluster = json.loads(Path(path).read_text(encoding="utf-8"))
@@ -33,6 +48,9 @@ def load_cluster(path=DEFAULT_PATH):
 
 
 def _validate(cluster):
+    for section, names in (("ssh", ("guest_key", "pve_key")), ("templates", ("storage", "archives", "app", "database"))):
+        for name in names:
+            cluster[section][name]
     if not cluster["nodes"]:
         raise ConfigError("nodes is empty")
     network = cluster["network"]

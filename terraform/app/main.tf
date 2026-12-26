@@ -21,7 +21,7 @@ provider "proxmox" {
   ssh {
     agent       = false
     username    = "root"
-    private_key = file(var.ssh_private_key_path)
+    private_key = file(coalesce(var.ssh_private_key_path, local.cluster.ssh.pve_key))
   }
 }
 

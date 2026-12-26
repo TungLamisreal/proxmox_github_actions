@@ -1,7 +1,5 @@
 from meowcloud.config import address
 
-SSH_KEY = "/home/github-runner/.ssh/id_ed25519"
-
 
 def render(cluster, backend_count, frontend_count):
     count = {name: group.get("count") for name, group in cluster["groups"].items()}
@@ -21,7 +19,7 @@ def render(cluster, backend_count, frontend_count):
         ],
         "all:vars": [
             "ansible_user=root",
-            f"ansible_ssh_private_key_file={SSH_KEY}",
+            f"ansible_ssh_private_key_file={cluster['ssh']['guest_key']}",
             "ansible_python_interpreter=/usr/bin/python3",
             f"network_gateway={cluster['network']['gateway']}",
             "ansible_ssh_common_args='-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null'",

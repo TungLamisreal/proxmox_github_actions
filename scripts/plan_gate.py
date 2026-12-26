@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import sys
 
-from meowcloud.config import POOLS, load_cluster
+from meowcloud.config import elastic_vmids, load_cluster
 
 MACHINE_TYPES = {"proxmox_virtual_environment_container", "proxmox_virtual_environment_vm"}
 KNOWN_ACTIONS = {"no-op", "read", "create", "update", "delete"}
@@ -16,14 +16,6 @@ def changed_vmid(resource):
     values = change.get("before") or change.get("after") or {}
     vmid = values.get("vm_id") or values.get("container_id")
     return int(vmid) if vmid else None
-
-
-def elastic_vmids(cluster):
-    return {
-        group["first_vmid"] + index
-        for group in (cluster["groups"][pool] for pool in POOLS)
-        for index in range(group["baseline"], group["max"])
-    }
 
 
 def planned_resources(module):

@@ -63,11 +63,6 @@ class BootstrapReadinessTests(unittest.TestCase):
         self.assertEqual(psql.call_count, 3)
         self.assertEqual(sleep.call_count, 2)
 
-    def test_provisioning_derives_the_public_key(self):
-        workflow = (ROOT / ".github/workflows/01-provision-infra.yml").read_text()
-        self.assertIn('SSH_KEY_PATH="$SSH_KEY_DIR/id_ed25519"', workflow)
-        self.assertIn('ssh-keygen -y -f "$SSH_KEY_PATH"', workflow)
-
 
 if __name__ == "__main__":
     unittest.main()

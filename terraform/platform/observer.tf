@@ -14,12 +14,12 @@ resource "proxmox_virtual_environment_container" "observer" {
       }
     }
     user_account {
-      keys = [trimspace(file(var.ssh_public_key_path))]
+      keys = [local.ssh_public_key]
     }
   }
 
   operating_system {
-    template_file_id = "shared-fs:vztmpl/meowcloud-lxc-observer-debian12-v2.tar.zst"
+    template_file_id = local.archives.observer
     type             = "debian"
   }
 

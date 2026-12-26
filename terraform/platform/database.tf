@@ -1,11 +1,3 @@
-locals {
-  database_template_ids = {
-    node1 = 9001
-    node2 = 9002
-    node3 = 9003
-  }
-}
-
 resource "proxmox_virtual_environment_vm" "database" {
   count       = local.cluster.groups.database.count
   name        = "db-0${count.index + 1}"
@@ -30,7 +22,7 @@ resource "proxmox_virtual_environment_vm" "database" {
 
   clone {
     node_name = local.cluster.nodes[(count.index + 1) % length(local.cluster.nodes)]
-    vm_id     = local.database_template_ids[local.cluster.nodes[(count.index + 1) % length(local.cluster.nodes)]]
+    vm_id     = local.cluster.templates.database[local.cluster.nodes[(count.index + 1) % length(local.cluster.nodes)]]
     full      = true
   }
 
@@ -91,7 +83,7 @@ resource "proxmox_virtual_environment_vm" "database" {
 
     user_account {
       username = "root"
-      keys     = [trimspace(file(var.ssh_public_key_path))]
+      keys     = [local.ssh_public_key]
     }
   }
 

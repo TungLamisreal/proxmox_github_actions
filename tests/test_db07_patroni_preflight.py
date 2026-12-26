@@ -9,6 +9,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from meowcloud.config import load_cluster
+
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location(
     "db07_patroni_preflight", ROOT / "scripts/db07_patroni_preflight.py")
@@ -203,14 +205,11 @@ class PatroniPreflightTests(unittest.TestCase):
         self.assertIn('docker save "$image" | ssh', transfer)
         self.assertIn('"root@$ip" docker load', transfer)
 
-    def test_day0_workflow_publishes_inventory_and_canonical_key(self):
-        provision = (ROOT / ".github/workflows/01-provision-infra.yml").read_text()
+    def test_patroni_transfer_uses_the_guest_key(self):
+        cluster = load_cluster()
         build = (ROOT / ".github/workflows/00-build-golden-images.yml").read_text()
-        self.assertIn("3b. Publish fresh Terraform-generated runtime inventory", provision)
-        self.assertIn("install -m 0644 ./ansible/inventory.ini /opt/meowcloud-iac/ansible/inventory.ini", provision)
         self.assertIn("ssh-keygen -y -f", build)
-        self.assertIn(module.SSH_IDENTITY, provision)
-        self.assertIn(module.DEFAULT_INVENTORY, provision)
+        self.assertEqual(str(module.SSH_IDENTITY), cluster["ssh"]["guest_key"])
         self.assertNotIn("rm -rf /opt/pgdata", (ROOT / "scripts/db07_patroni_preflight.py").read_text())
 
     def test_image_preserves_pg15_and_does_not_start_as_root(self):
