@@ -272,11 +272,12 @@ def test_inventory_matches_the_previous_renderer(backend, frontend):
 **File:** viết lại `01-provision-infra.yml` theo bảng "Lõi của 01" trong DESIGN.md; tạo `scripts/provision_preflight.py`.
 **Interface:** `provision_preflight.py` trả JSON `template_vmid`, `template_node`; exit 1 kèm việc cần làm. Dùng lại logic của `select_lxc_template.py`.
 **Kiểm tra Patroni:** hỏi API Proxmox xem VMID 271, 272 có tồn tại không. Không có thì là cụm mới. Có thì phải SSH đọc được marker; không SSH được thì dừng.
+**Số máy cố định:** bỏ các input `backend_count`, `frontend_count`, `db_count`, `tf_parallelism`. Số máy lấy từ `cluster.json`, parallelism bằng 1. Nếu capacity hoặc số máy thật của backend hay frontend lớn hơn baseline thì `preflight` dừng và yêu cầu chạy `04` trước, vì apply sẽ xóa máy đang chạy.
 **Sau `verify`:** ghi capacity và release baseline.
 **Tách SSH key:** thêm `pve_ssh_key_path` và `guest_ssh_key_path` vào `cluster.json`; `provision_preflight.py` dùng key Proxmox và dừng nếu key chưa có. Key cũ vẫn còn trên Proxmox cho các workflow chưa viết lại.
 **Chưa có trong bản này:** observer, tunnel, thứ tự khởi động, HA rule, security monitoring. Máy observer và tunnel vẫn được tạo, chỉ chưa cài.
 **Sửa bug:** `01:361` kiểm tra định danh nhưng `$(hostname)` chạy trên runner, nên mọi máy đều in tên CT120.
-**Test:** thiếu từng loại template, webhook đang bật, có marker Patroni, DB có nhưng không SSH được, job bắt buộc bị skip.
+**Test:** thiếu từng loại template, pool backend hoặc frontend đang lớn hơn baseline, webhook đang bật, có marker Patroni, DB có nhưng không SSH được, job bắt buộc bị skip.
 **Xong khi:** chạy trên lab, `/`, `/lb-status`, `/api/health` qua VIP trả lời đúng; chạy lại lần hai thì plan không có thay đổi.
 
 ### PR 7: Workflow 02
