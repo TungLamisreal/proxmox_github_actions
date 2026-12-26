@@ -362,6 +362,13 @@ def test_inventory_matches_the_previous_renderer(backend, frontend):
 **Đã kiểm tra trên cụm, chỉ đọc:** đủ template, Ceph khỏe, không máy nào bị khóa. Code chọn template của `preflight` chạy đúng với dữ liệu thật.
 **HA cụm cũ:** dịch vụ đang ở trạng thái `ignored` do cố ý đặt. `remove-ha` từ chối trạng thái này, nên phải gỡ tay trước khi chạy `02` từ `main`.
 
+### Sửa lỗi workflow 02 tìm thấy ở L1
+
+**Lỗi:** run 52012440217 dừng ở job `app`, chưa xóa máy nào. `02` truyền `template_vmid = 0` làm giá trị giữ chỗ, provider chỉ nhận từ 100.
+**Vì sao test trước không thấy:** khi state còn tài nguyên, `plan -destroy` chạy một plan thường trước để đọc lại hạ tầng, và lúc đó mới kiểm tra giá trị này. Lần thử offline ở PR 7 không đi qua bước đó.
+**Sửa:** giá trị giữ chỗ đổi thành 100. Không máy nào được tạo từ số này, vì gate `destroy` từ chối mọi lệnh tạo.
+**Test:** CI lấy đúng biến của `02` và chạy `plan -destroy` với state không rỗng. Giá trị cũ làm bước này lỗi.
+
 ### PR 8: Workflow 01, phần phụ
 
 **Lý do:** thêm sau khi lõi đã chạy ở L1. Observer phải xong trước autoscale.
