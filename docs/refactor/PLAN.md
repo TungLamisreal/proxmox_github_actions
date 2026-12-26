@@ -95,6 +95,7 @@ Từ PR 3 tới khi được viết lại, workflow 03–06 trên `rebuild` chư
 **Ghi chú khi làm**
 - Trên Windows: 200 pass, 32 fail. 27 lỗi do Python gọi `bash` của WSL đang hỏng, 5 lỗi do quyền file kiểu Linux. Trên Linux, job `unit` xanh ngay lần chạy đầu.
 - Phiên bản collection trong `ansible/requirements.yml` là bản mới nhất ngày 2026-12-26, chỉ dùng cho CI. So với bản trên CT120 ở L1.
+- Collection tải từ GitHub, vì ngày 2026-12-26 Galaxy lỗi 503 làm CI của PR 53 đỏ. `--no-deps` bỏ qua `community.library_inventory_filtering_v1`: gói này chỉ phục vụ inventory plugin, repo không dùng.
 - `shell: bash` trên GitHub bật sẵn `pipefail`, nên `lệnh | grep -q` có thể báo lỗi dù kết quả đúng. Dùng `grep ... >/dev/null`.
 
 **Xong khi:** CI xanh trên Linux, đủ file test được thu thập, và một job lỗi đã làm `summary` đỏ.
