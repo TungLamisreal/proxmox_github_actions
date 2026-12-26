@@ -7,17 +7,17 @@ def render(cluster, backend_count, frontend_count):
     count = {name: group.get("count") for name, group in cluster["groups"].items()}
     sections = {
         "monitoring": [f"observer ansible_host={address(cluster, 'observer', 0)}"],
-        "tunnels": _hosts(cluster, "tunnels", "tunnel", count["tunnels"]),
+        "tunnels": _hosts(cluster, "tunnel", "tunnel", count["tunnel"]),
         "loadbalancers": [
             host + (" keepalived_state=BACKUP keepalived_priority=90" if index else
                     " keepalived_state=MASTER keepalived_priority=100")
-            for index, host in enumerate(_hosts(cluster, "loadbalancers", "lb", count["loadbalancers"]))
+            for index, host in enumerate(_hosts(cluster, "loadbalancer", "lb", count["loadbalancer"]))
         ],
         "backends": _hosts(cluster, "backend", "backend", backend_count),
         "frontends": _hosts(cluster, "frontend", "frontend", frontend_count),
         "databases": [
             host + (" db_role=standby" if index else " db_role=primary")
-            for index, host in enumerate(_hosts(cluster, "databases", "db", count["databases"]))
+            for index, host in enumerate(_hosts(cluster, "database", "db", count["database"]))
         ],
         "all:vars": [
             "ansible_user=root",

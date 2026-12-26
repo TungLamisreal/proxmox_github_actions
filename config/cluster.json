@@ -3,15 +3,16 @@
   "network": {
     "prefix": "192.168.150",
     "gateway": "192.168.150.1",
+    "bridge": "vmbr0",
     "pve_api": "192.168.150.49",
     "vip": "192.168.150.100"
   },
   "groups": {
     "observer": {"first_vmid": 121, "first_host": 21, "count": 1},
-    "tunnels": {"first_vmid": 131, "first_host": 51, "count": 3},
-    "loadbalancers": {"first_vmid": 141, "first_host": 61, "count": 2},
-    "backend": {"first_vmid": 151, "first_host": 101, "baseline": 3, "max": 5},
-    "frontend": {"first_vmid": 171, "first_host": 171, "baseline": 3, "max": 5},
-    "databases": {"first_vmid": 271, "first_host": 71, "count": 2}
+    "tunnel": {"first_vmid": 131, "first_host": 51, "count": 3},
+    "loadbalancer": {"first_vmid": 141, "first_host": 61, "count": 2},
+    "backend": {"first_vmid": 151, "first_host": 101, "baseline": 3, "max": 5, "cores": 2, "memory_mb": 1024},
+    "frontend": {"first_vmid": 171, "first_host": 171, "baseline": 3, "max": 5, "cores": 1, "memory_mb": 1024},
+    "database": {"first_vmid": 271, "first_host": 71, "count": 2}
   }
 }

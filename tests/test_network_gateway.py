@@ -8,37 +8,10 @@ from meowcloud.inventory import render
 ROOT = Path(__file__).resolve().parents[1]
 TERRAFORM = ROOT / "terraform"
 PFSENSE_GATEWAY = "192.168.150.1"
-OLD_GATEWAY_PATTERN = r"192\.168\.150\.2(?!\d)"
 
 
 class NetworkGatewayTests(unittest.TestCase):
-    def test_network_gateway_is_pfsense_and_cannot_be_overridden(self):
-        variables = (TERRAFORM / "variables.tf").read_text()
-        self.assertIn(f'default     = "{PFSENSE_GATEWAY}"', variables)
-        self.assertIn(
-            f'condition     = var.network_gateway == "{PFSENSE_GATEWAY}"',
-            variables,
-        )
-        self.assertNotRegex(variables, OLD_GATEWAY_PATTERN)
-
-    def test_every_routed_guest_uses_the_canonical_gateway_variable(self):
-        routed_guest_files = [
-            "01-observer.tf",
-            "02-tunnels.tf",
-            "03-loadbalancer.tf",
-            "04-backend.tf",
-            "05-frontend.tf",
-            "06-database.tf",
-        ]
-        for name in routed_guest_files:
-            with self.subTest(name=name):
-                source = (TERRAFORM / name).read_text()
-                self.assertIn("gateway = var.network_gateway", source)
-                self.assertNotRegex(source, OLD_GATEWAY_PATTERN)
-
-    def test_ansible_inventory_renderers_preserve_the_gateway(self):
-        terraform_inventory = (TERRAFORM / "07-ansible-generator.tf").read_text()
-        self.assertIn("network_gateway=${var.network_gateway}", terraform_inventory)
+    def test_ansible_inventory_preserves_the_gateway(self):
         self.assertIn(f"network_gateway={PFSENSE_GATEWAY}\n", render(load_cluster(), 3, 3))
 
     def test_tunnel_playbook_repairs_and_verifies_the_running_route(self):

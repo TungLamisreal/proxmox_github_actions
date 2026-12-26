@@ -103,6 +103,18 @@ Những phụ thuộc vẫn giữ: 06 cần DB do 01 tạo; 05, 03 và 04 cần 
 - Hai root không đọc state của nhau. IP lấy từ `cluster.json`.
 - Tách state giới hạn những gì Terraform có thể xóa. Token Proxmox vẫn có toàn quyền cho tới PR 16.
 
+### Số lượng máy
+
+`01` luôn dựng đúng số máy trong `cluster.json`, không nhận số lượng từ người chạy.
+
+| Thành phần | Số máy | Lý do |
+|---|---|---|
+| Backend, frontend | 3 | Mỗi node một máy; `03`, `04` thay đổi trong khoảng 3 đến 5 |
+| Tunnel | 3 | Mỗi node một máy |
+| Database | 2 | Một chính, một dự phòng; etcd có phiếu thứ ba ở observer |
+| Load balancer | 2 | Một máy giữ VIP, một máy chờ |
+| Observer | 1 | Chấp nhận không có dự phòng |
+
 ### File trạng thái còn lại trong `/opt/meowcloud-iac/state`
 
 | File | Nơi ghi |
@@ -179,9 +191,9 @@ README.md
 
 | Job | Input | Việc làm | Output / điều kiện xong |
 |---|---|---|---|
-| `preflight` | Số BE, FE | Webhook đang tắt, đủ 3 loại template, DB chưa do Patroni quản lý | VMID và node của template |
+| `preflight` | `cluster.json`, capacity nếu đã có | Webhook đang tắt, đủ 3 loại template, DB chưa do Patroni quản lý, pool chưa vượt baseline | VMID và node của template |
 | `platform` | `cluster.json` | Plan → gate → apply root `platform` | DB, LB, observer, tunnel đã tạo |
-| `app` | Template, số máy | Plan → gate → apply root `app` | Backend, frontend đã tạo |
+| `app` | Template, baseline trong `cluster.json` | Plan → gate → apply root `app` | Backend, frontend đã tạo |
 | `configure` | Inventory tự sinh | Chờ SSH, chạy role database, tạo DB và user cho app (`bootstrap_meowcrud.py`), rồi role backend, frontend, loadbalancer | Ansible không lỗi |
 | `verify` | VIP | Kiểm tra `/`, `/lb-status`, `/api/health`, rồi ghi capacity và release baseline | Cả ba trả lời đúng |
 

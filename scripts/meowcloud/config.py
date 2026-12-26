@@ -2,7 +2,7 @@ import json
 from pathlib import Path
 
 DEFAULT_PATH = Path(__file__).resolve().parents[2] / "config" / "cluster.json"
-FIXED_GROUPS = ("observer", "tunnels", "loadbalancers", "databases")
+FIXED_GROUPS = ("observer", "tunnel", "loadbalancer", "database")
 POOLS = ("backend", "frontend")
 
 
@@ -42,6 +42,8 @@ def _validate(cluster):
     for group in FIXED_GROUPS + POOLS:
         values = cluster["groups"][group]
         size = values["max"] if group in POOLS else values["count"]
+        if group in POOLS and min(values["cores"], values["memory_mb"]) < 1:
+            raise ConfigError(f"{group}: cores and memory_mb must be positive")
         if group in POOLS and not 1 <= values["baseline"] <= size:
             raise ConfigError(f"{group}: baseline must be between 1 and max")
         if not 1 <= values["first_host"] <= values["first_host"] + size - 1 <= 254:

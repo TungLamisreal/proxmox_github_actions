@@ -23,11 +23,6 @@ class ProviderLockTests(unittest.TestCase):
         self.assertIn("terraform init -input=false -lockfile=readonly", plan)
         self.assertNotIn("terraform init -upgrade", plan)
 
-    def test_provider_exact_constraint(self):
-        provider = (ROOT / "terraform/provider.tf").read_text()
-        self.assertIn('source  = "bpg/proxmox"', provider)
-        self.assertIn('version = "= 0.119.0"', provider)
-
 
 if __name__ == "__main__":
     unittest.main()

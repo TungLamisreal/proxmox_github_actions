@@ -3,6 +3,8 @@
 from pathlib import Path
 import re
 
+from meowcloud.config import load_cluster
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -17,6 +19,5 @@ def test_ram_reserve_matches_in_manual_automatic_and_selector_defaults():
 
 
 def test_backend_frontend_lxc_ram_remains_1024_mib():
-    for file in ("04-backend.tf", "05-frontend.tf"):
-        content = (ROOT / "terraform" / file).read_text()
-        assert re.search(r'memory\s*\{\s*dedicated\s*=\s*1024\s*\}', content)
+    groups = load_cluster()["groups"]
+    assert groups["backend"]["memory_mb"] == groups["frontend"]["memory_mb"] == 1024
