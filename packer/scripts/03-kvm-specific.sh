@@ -8,7 +8,7 @@ apt-get -o DPkg::Lock::Timeout=600 update -qq
 # never touch the source 9000 or live DB data disk.
 stale_packages=()
 for pkg in nginx nginx-common nginx-core nginx-full nginx-light keepalived prometheus prometheus-alertmanager; do
-    if dpkg-query -W -f='${db:Status-Abbrev}' "$pkg" 2>/dev/null | grep -q '^ii'; then
+    if dpkg-query -W -f='${db:Status-Abbrev}' "$pkg" 2>/dev/null | grep '^ii' >/dev/null; then
         stale_packages+=("$pkg")
     fi
 done

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 role="${1:?usage: 40-image-role-gate.sh base|docker|lb|observer|tunnel|db}"
-installed() { dpkg-query -W -f='${db:Status-Abbrev}' "$1" 2>/dev/null | grep -q '^ii'; }
+installed() { dpkg-query -W -f='${db:Status-Abbrev}' "$1" 2>/dev/null | grep '^ii' >/dev/null; }
 required=(openssh-server prometheus-node-exporter)
 forbidden=()
 case "$role" in
