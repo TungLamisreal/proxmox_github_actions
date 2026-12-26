@@ -2,7 +2,6 @@
 import os
 import sys
 import json
-import re
 import argparse
 import ssl
 import urllib.request
@@ -38,18 +37,6 @@ def fetch_proxmox_nodes(api_url, token_id, token_secret):
         print(f"[!] Lỗi kết nối Proxmox API: {e}", file=sys.stderr)
         sys.exit(1)
 
-def get_guest_ram_requested(tf_file, default_mb=1024):
-    """Đọc file cấu hình Terraform để lấy thông số RAM thực tế của FE/BE."""
-    try:
-        with open(tf_file, 'r') as f:
-            content = f.read()
-            match = re.search(r'memory\s*\{\s*dedicated\s*=\s*(\d+)\s*\}', content)
-            if match:
-                return int(match.group(1))
-    except FileNotFoundError:
-        print(f"[-] Không tìm thấy {tf_file}, giả định RAM = {default_mb}MB", file=sys.stderr)
-    return default_mb
-
 def load_current_state(state_file):
     if os.path.exists(state_file):
         return read_json(state_file)
@@ -84,12 +71,12 @@ def main():
     print("=== THU THẬP THÔNG TIN TÀI NGUYÊN ===", file=sys.stderr)
     nodes_data = fetch_proxmox_nodes(api_url, token_id, token_secret)
 
-    ram_be_mb = get_guest_ram_requested("terraform/04-backend.tf", 1024)
-    ram_fe_mb = get_guest_ram_requested("terraform/05-frontend.tf", 1024)
+    cluster = load_cluster()
+    ram_be_mb = cluster["groups"]["backend"]["memory_mb"]
+    ram_fe_mb = cluster["groups"]["frontend"]["memory_mb"]
     print(f"[*] Nhu cầu: Backend = {ram_be_mb}MB | Frontend = {ram_fe_mb}MB", file=sys.stderr)
     print(f"[*] Dự phòng Host/Ceph: {args.ram_reserve_mb}MB mỗi Node\n", file=sys.stderr)
 
-    cluster = load_cluster()
     try:
         state = load_current_state(STATE_FILE)
     except StateError as error:

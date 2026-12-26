@@ -16,11 +16,11 @@ def write(tmp_path, data):
     "group,index,expected_vmid,expected_address",
     [
         ("observer", 0, 121, "192.168.150.21"),
-        ("tunnels", 2, 133, "192.168.150.53"),
-        ("loadbalancers", 1, 142, "192.168.150.62"),
+        ("tunnel", 2, 133, "192.168.150.53"),
+        ("loadbalancer", 1, 142, "192.168.150.62"),
         ("backend", 4, 155, "192.168.150.105"),
         ("frontend", 4, 175, "192.168.150.175"),
-        ("databases", 1, 272, "192.168.150.72"),
+        ("database", 1, 272, "192.168.150.72"),
     ],
 )
 def test_guest_identity_comes_from_the_group(group, index, expected_vmid, expected_address):
@@ -38,7 +38,7 @@ def test_overlapping_vmid_ranges_are_rejected(tmp_path):
 
 def test_overlapping_addresses_are_rejected(tmp_path):
     data = load_cluster()
-    data["groups"]["databases"]["first_host"] = 101
+    data["groups"]["database"]["first_host"] = 101
     with pytest.raises(ConfigError, match="192.168.150.101"):
         load_cluster(write(tmp_path, data))
 
@@ -64,7 +64,7 @@ def test_baseline_above_max_is_rejected(tmp_path):
         load_cluster(write(tmp_path, data))
 
 
-@pytest.mark.parametrize("path", [("nodes",), ("network", "vip"), ("groups", "frontend"), ("groups", "backend", "max")])
+@pytest.mark.parametrize("path", [("nodes",), ("network", "vip"), ("groups", "frontend"), ("groups", "backend", "max"), ("groups", "frontend", "memory_mb")])
 def test_missing_value_is_named(tmp_path, path):
     data = copy.deepcopy(load_cluster())
     parent = data
