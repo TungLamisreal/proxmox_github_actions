@@ -480,12 +480,9 @@ jobs:
             ansible-playbook -i "$INVENTORY" playbooks/04-setup-frontend.yml --limit "$NEW_FRONTENDS"
           fi
 
-          echo "=== Đảm bảo CPU cgroup exporter hoạt động trên TOÀN BỘ Backend/Frontend ==="
-          ansible-playbook -i "$INVENTORY" playbooks/08-setup-lxc-cpu-exporter.yml
-
           echo "=== Cập nhật cấu hình Upstream cho cụm Load Balancer và Prometheus ==="
           ansible-playbook -i "$INVENTORY" playbooks/02-setup-lb.yml
-          ansible-playbook -i "$INVENTORY" playbooks/06-setup-observer.yml
+          ansible-playbook -i "$INVENTORY" playbooks/deploy/monitoring.yml
 
       - name: "7b. Verify service isolation on all inventory hosts"
         if: ${{ steps.node_selector.outputs.noop != 'true' }}
@@ -493,7 +490,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ansible-playbook -i "$ANSIBLE_INVENTORY_FILE" playbooks/07-service-isolation.yml
+          ansible-playbook -i "$ANSIBLE_INVENTORY_FILE" playbooks/checks/service_isolation.yml
 
       - name: "8. Three-Layer Healthcheck & Verification"
         if: ${{ steps.node_selector.outputs.noop != 'true' }}

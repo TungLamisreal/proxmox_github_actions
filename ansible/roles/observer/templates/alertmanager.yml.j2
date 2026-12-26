@@ -1,0 +1,18 @@
+global:
+  resolve_timeout: 5m
+route:
+  group_by: ['autoscale', 'scale_action']
+  group_wait: 25s
+  group_interval: 30s
+  repeat_interval: 60s
+  receiver: default-noop
+  routes:
+    - match:
+        autoscale: "true"
+      receiver: meowcloud-autoscale-webhook
+receivers:
+  - name: default-noop
+  - name: meowcloud-autoscale-webhook
+    webhook_configs:
+      - url: {{ observer_webhook_url }}
+        send_resolved: false

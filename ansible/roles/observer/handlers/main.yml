@@ -1,0 +1,9 @@
+- name: Reload Prometheus
+  ansible.builtin.service:
+    name: prometheus
+    state: reloaded
+
+- name: Restart Alertmanager
+  ansible.builtin.service:
+    name: prometheus-alertmanager
+    state: restarted

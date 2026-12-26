@@ -105,7 +105,7 @@
       register: grafana_datasources
     - ansible.builtin.assert:
         that: grafana_datasources.stat.isdir | default(false)
-        fail_msg: "Install Grafana through 06-setup-observer.yml first."
+        fail_msg: "Install Grafana through deploy/monitoring.yml first."
     - name: Verify journal access from Observer before provisioning
       ansible.builtin.uri:
         url: "http://{{ webhook_journal_bind }}:5011/ready"

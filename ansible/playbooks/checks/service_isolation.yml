@@ -1,0 +1,17 @@
+---
+- name: Check that every machine runs only its own services
+  hosts: all
+  become: true
+  gather_facts: false
+  vars:
+    isolation_image_roles:
+      databases: db
+      backends: docker
+      frontends: docker
+      loadbalancers: lb
+      monitoring: observer
+      tunnels: tunnel
+  tasks:
+    - name: Check installed packages and running services
+      ansible.builtin.script: "{{ playbook_dir }}/../../../packer/scripts/40-image-role-gate.sh {{ isolation_image_roles[group_names[0]] }}"
+      changed_when: false

@@ -8,6 +8,7 @@ from jinja2 import Environment, FileSystemLoader, StrictUndefined
 from jinja2.nativetypes import NativeEnvironment
 
 from meowcloud.config import address, load_cluster
+from meowcloud.inventory import render as render_inventory
 
 ANSIBLE = Path(__file__).resolve().parents[1] / "ansible"
 ROLES = ANSIBLE / "roles"
@@ -120,10 +121,18 @@ def test_role_variables_start_with_the_role_name():
 
 
 def test_deploy_playbooks_apply_roles_in_dependency_order():
-    order = [(play["hosts"], play["roles"]) for name in ("platform", "app")
+    order = [(play["hosts"], play["roles"]) for name in ("platform", "app", "monitoring", "tunnel")
              for play in load(ANSIBLE / f"playbooks/deploy/{name}.yml")]
     assert order == [("databases", ["database"]), ("backends", ["backend"]),
-                     ("frontends", ["frontend"]), ("loadbalancers", ["loadbalancer"])]
+                     ("frontends", ["frontend"]), ("loadbalancers", ["loadbalancer"]),
+                     ("backends:frontends", ["lxc_exporter"]), ("monitoring", ["observer"]), ("tunnels", ["tunnel"])]
+
+
+def test_every_inventory_group_has_an_isolation_role():
+    play = load(ANSIBLE / "playbooks/checks/service_isolation.yml")[0]
+    inventory = configparser.ConfigParser(allow_no_value=True, delimiters=("\0",))
+    inventory.read_string(render_inventory(load_cluster(), 3, 3))
+    assert set(play["vars"]["isolation_image_roles"]) == set(inventory.sections()) - {"all:vars"}
 
 
 def test_ansible_config_finds_the_roles():

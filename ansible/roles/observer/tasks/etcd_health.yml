@@ -1,0 +1,15 @@
+- name: Check every etcd member
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/etcdctl
+      - "--endpoints=https://{{ observer_etcd_addresses | join(':2379,https://') }}:2379"
+      - --cacert=/etc/meowcloud/tls/ca.pem
+      - --cert=/etc/meowcloud/tls/etcd-server.pem
+      - --key=/etc/meowcloud/tls/etcd-server-key.pem
+      - endpoint
+      - health
+  environment:
+    ETCDCTL_API: "3"
+  vars:
+    observer_etcd_addresses: "{{ (groups.databases + groups.monitoring) | map('extract', hostvars, 'ansible_host') | list }}"
+  changed_when: false

@@ -1,0 +1,3 @@
+lxc_exporter_port: 9101
+lxc_exporter_pools: "{{ (lookup('ansible.builtin.file', role_path ~ '/../../../config/cluster.json') | from_json).groups }}"
+lxc_exporter_cores: "{{ lxc_exporter_pools['backend' if 'backends' in group_names else 'frontend'].cores }}"

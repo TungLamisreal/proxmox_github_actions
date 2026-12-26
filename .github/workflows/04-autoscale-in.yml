@@ -150,7 +150,7 @@ jobs:
           fi
 
           echo "=== [3/3] CẬP NHẬT PROMETHEUS SCRAPE TARGETS ==="
-          ansible-playbook -i inventory.ini playbooks/06-setup-observer.yml
+          ansible-playbook -i inventory.ini playbooks/deploy/monitoring.yml
 
       - name: Step 2 - Wait for In-Flight Requests to Drain to Zero (fail-closed)
         if: steps.select_lifo.outputs.skip_scale_in == 'false'
@@ -228,7 +228,7 @@ jobs:
           curl -fsS http://192.168.150.100/lb-status
           curl -fsS http://192.168.150.100/api/health
           cd /opt/meowcloud-iac/ansible || exit 1
-          ansible-playbook -i inventory.ini playbooks/07-service-isolation.yml
+          ansible-playbook -i inventory.ini playbooks/checks/service_isolation.yml
           echo "[OK] Thu hồi LXC ${{ steps.select_lifo.outputs.retiring_host }} (VMID ${{ steps.select_lifo.outputs.retiring_vmid }}) hoàn tất; service gate PASS."
 
       - name: Restore desired state only when apply was NOT attempted
@@ -254,7 +254,7 @@ jobs:
             ansible-playbook -i inventory.ini playbooks/04-setup-frontend.yml
           fi
           ansible-playbook -i inventory.ini playbooks/02-setup-lb.yml
-          ansible-playbook -i inventory.ini playbooks/06-setup-observer.yml
+          ansible-playbook -i inventory.ini playbooks/deploy/monitoring.yml
 
       - name: Report partial or completed apply failure without destructive rollback
         if: ${{ failure() && steps.apply.outputs.attempted == 'true' }}
