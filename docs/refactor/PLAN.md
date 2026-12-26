@@ -73,8 +73,8 @@
 | | 1 | CI chạy mọi kiểm tra | Xong (PR 52) |
 | | 2 | `cluster.json` và package Python dùng chung | Xong (PR 53) |
 | Dựng và xóa | 3 | Terraform: hai state, module `app-pool` | Xong (PR 54) |
-| | 4 | Ansible: môi trường chung và role lõi | Code xong ở local; chờ PR |
-| | 5 | Action `terraform-apply` và gate | Chưa làm |
+| | 4 | Ansible: môi trường chung và role lõi | Xong (PR 55) |
+| | 5 | Action `terraform-apply` và gate | Code xong ở local; chờ PR |
 | | 6 | **Workflow 01, lõi** | Chưa làm |
 | | 7 | **Workflow 02** → lab L1 | Chưa làm |
 | | 8 | Workflow 01, phần phụ | Chưa làm |
@@ -269,7 +269,7 @@ def test_inventory_matches_the_previous_renderer(backend, frontend):
 **File:** tạo `.github/actions/terraform-apply/action.yml`, `scripts/plan_gate.py`, `scripts/workflow_summary.py`; `plan_gate.py` thay `verify_tfplan.py` và đoạn Python trong `01:208-243`.
 **Interface**
 - Input của action: `root` (`platform` hoặc `app`), `policy`, `expected-vmids`, `var-file`. Output: `attempted`, `applied`, `created_vmids` (danh sách JSON).
-- `plan_gate.py --plan-json FILE --policy no-delete|scale-out|scale-in [--expected-vmids 154,174]`; exit 1 khi vi phạm.
+- `plan_gate.py --plan-json FILE --policy no-delete|scale-out|scale-in [--expected-vmids 154,174] --created-file FILE`; exit 1 khi vi phạm, exit 2 khi gọi sai.
 - `workflow_summary.py --required JOB... --results JSON`; exit 1 nếu có job bắt buộc khác `success`.
 
 | Luật | Cho phép |
@@ -279,6 +279,15 @@ def test_inventory_matches_the_previous_renderer(backend, frontend):
 | `scale-in` | Xóa đúng danh sách VMID; cấm tạo máy. Dùng cho 04 và `compensate` |
 
 **Test:** mỗi luật có ca hợp lệ và ca vi phạm (xóa DB, tạo lại máy, thừa VMID, thiếu VMID, gateway sai); apply lỗi thì `attempted=true`, `applied=false`; tfplan bị xóa ở mọi nhánh.
+
+**Ghi chú khi làm**
+- Logic plan, gate, apply nằm trong `scripts/terraform_apply.sh` để test được; action chỉ truyền input.
+- `created_vmids` chỉ có giá trị khi apply xong. Apply lỗi giữa chừng thì in phần state đã đổi, giữ nguyên state, không tự xóa máy.
+- Vùng VMID được scale lấy từ `cluster.json` (`baseline` đến `max`), thay danh sách viết cứng trong `verify_tfplan.py`.
+- **Chặt hơn bản cũ:** luật scale cấm xóa hoặc tạo lại firewall của máy không nằm trong danh sách. Bản cũ chỉ kiểm tra máy.
+- CI chạy action thật với một địa chỉ Proxmox không tồn tại, để kiểm tra nhánh bị chặn và nhánh apply lỗi.
+- `verify_tfplan.py` còn được `03`, `04` cũ gọi. Xóa ở PR 12 khi cả hai đã viết lại.
+- Chưa có workflow vận hành nào dùng action này; `01` dùng đầu tiên ở PR 6.
 
 ### PR 6: Workflow 01, lõi
 

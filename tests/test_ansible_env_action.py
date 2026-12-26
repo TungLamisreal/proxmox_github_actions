@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+import shutil
 import subprocess
 
 import yaml
@@ -12,7 +13,7 @@ def run_action(tmp_path):
     script = action["runs"]["steps"][0]["run"].replace("/home/github-runner", tmp_path.as_posix())
     files = {name: tmp_path / name for name in ("GITHUB_ENV", "GITHUB_PATH")}
     environment = {**os.environ, "GITHUB_WORKSPACE": "/work", **{name: path.as_posix() for name, path in files.items()}}
-    result = subprocess.run(["bash", "-c", script], env=environment, capture_output=True, text=True)
+    result = subprocess.run([shutil.which("bash"), "-c", script], env=environment, capture_output=True, text=True)
     return result.returncode, {name: path.read_text() if path.exists() else "" for name, path in files.items()}
 
 

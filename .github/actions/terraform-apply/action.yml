@@ -1,0 +1,36 @@
+name: Terraform apply
+description: Plan one Terraform root, refuse unintended changes, then apply exactly that plan
+inputs:
+  root:
+    description: "Terraform root: platform or app"
+    required: true
+  policy:
+    description: "Allowed changes: no-delete, scale-out or scale-in"
+    required: true
+  expected-vmids:
+    description: Comma-separated VMIDs that scale-out creates or scale-in deletes
+    default: ""
+  var-file:
+    description: Variable file, relative to the workspace or absolute
+    default: ""
+outputs:
+  attempted:
+    description: "true once apply has started"
+    value: ${{ steps.apply.outputs.attempted }}
+  applied:
+    description: "true once apply has finished without errors"
+    value: ${{ steps.apply.outputs.applied }}
+  created_vmids:
+    description: JSON list of machines created by a finished apply
+    value: ${{ steps.apply.outputs.created_vmids }}
+runs:
+  using: composite
+  steps:
+    - id: apply
+      shell: bash
+      env:
+        ROOT: ${{ inputs.root }}
+        POLICY: ${{ inputs.policy }}
+        EXPECTED_VMIDS: ${{ inputs.expected-vmids }}
+        VAR_FILE: ${{ inputs.var-file }}
+      run: bash scripts/terraform_apply.sh
