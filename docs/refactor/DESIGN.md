@@ -1,0 +1,211 @@
+# Thiết kế: làm lại MeowCloud trên branch `rebuild`
+
+Khảo sát tại commit `baa34dd`. Kế hoạch thực hiện: [PLAN.md](PLAN.md).
+
+## 1. Mục tiêu và cách tiếp cận
+
+Mục tiêu: repo gọn, mỗi thông tin một nguồn, mỗi job có ranh giới rõ, mỗi nhánh lỗi có phương án và có test.
+
+| Phương án | Ưu | Nhược |
+|---|---|---|
+| Refactor thẳng trên `main` | Ít việc nhất | `main` có thể hỏng giữa chừng, không còn bản để demo |
+| **Branch `rebuild` tách từ `main`, viết lại từng phần (đã chọn)** | `main` luôn chạy được; code cũ là đặc tả để đối chiếu | Hai branch dùng chung cụm và state, phải theo thứ tự lab trong PLAN |
+| Branch trống, viết mới | Lịch sử sạch | Dễ mất các bản vá sau sự cố, lâu mới có bản chạy được |
+
+Giữ tên file workflow `00`–`06`: GitHub chỉ cho chạy `workflow_dispatch` khi file cùng tên đã có trên branch mặc định.
+
+**Cách xây: lõi trước.** Mỗi luồng có một bản mỏng chạy được từ đầu đến cuối trên lab, rồi mới thêm phần phụ và sang luồng tiếp. Phần an toàn (chặn plan có lệnh xóa, concurrency, dừng khi lỗi) làm cùng lúc với lõi.
+
+**Quyết định đã chốt**
+- Thứ tự xây: nền → 01 → 02 → 06 → 05 → 03/04 → webhook → 00. Trong lúc đó dùng lại template có sẵn.
+- Tách Terraform thành hai state: `platform` và `app`.
+- Được xóa và dựng lại lab; dữ liệu DB là dữ liệu demo.
+- Scale-out lỗi sau apply thành công: tự xóa đúng máy vừa tạo, workflow vẫn đỏ.
+- Trần pool 5 backend + 5 frontend.
+- Giữ `validate-historical-v1`, demo v1/v2 và đồ thị job của workflow 06.
+- Codebase và `README.md` dùng tiếng Anh; tài liệu nội bộ dùng tiếng Việt.
+
+**Không làm:** thêm tool mới, đổi kiến trúc Patroni/etcd, tự rollback PGDATA hay Terraform.
+
+## 2. Kết quả Giai đoạn 0
+
+### Test baseline (Windows, Python 3.14.3)
+| Nhóm | Kết quả |
+|---|---|
+| `unittest` | 135 test chạy: 131 pass, 3 fail, 1 error. Cả 4 do quyền file POSIX trên Windows |
+| `test_db07_gateway_repair`, `test_db08_patroni_takeover`, `test_db_ha_unified` | Chưa chạy, thiếu `yaml` |
+| `test_clean_images` | Chưa chạy, thiếu `pytest` |
+| `test_autoscale_ram_reserve`, `test_scaleout_frontend_healthcheck` | `unittest` thấy 0 test. Gọi trực tiếp: 3/3 hàm pass |
+| `bash -n` cho 14 shell script | 14/14 pass |
+| terraform, ansible, actionlint, shellcheck, integration | **Chưa chạy**. Máy không có tool, WSL lỗi, Docker daemon tắt |
+
+Hệ quả: GitHub Actions Ubuntu là nơi kiểm chứng chính, không phải máy Windows.
+
+### Dependency
+```
+Prometheus → Alertmanager (CT121) → webhook :5000 (CT120) → dispatch 03 / 04
+
+00 Packer → template 9100-9102, 9001-9003
+01 Terraform + Ansible ─┬─ ghi terraform.tfstate, autoscale.tfvars.json, inventory.ini
+                        └─ ghi app-release.json, meowcrud.json
+06 bootstrap-ha ── đọc inventory.ini ── ghi meowcrud.json (db_host = VIP), etcd PKI
+05 app deploy ──── đọc inventory, tfvars, meowcrud ── ghi app-release*.json
+03 scale-out ───── đọc tất cả ── ghi tfstate, tfvars, inventory
+04 scale-in ────── đọc tất cả ── ghi tfstate, tfvars, inventory
+02 destroy ─────── xóa tài nguyên, KHÔNG reset tfvars/inventory
+```
+File trạng thái nằm trong `/opt/meowcloud-iac` trên CT120, trừ etcd PKI nằm trong home của user runner. Các workflow hạ tầng dùng chung concurrency group `meowcloud-iac-state`.
+
+### 10 vấn đề theo rủi ro
+| # | Vấn đề | Vị trí | PR |
+|---|---|---|---|
+| 1 | Repo public, runner có SSH root vào cụm. PR từ fork có thể đổi `runs-on: self-hosted`. Code không cho biết GitHub settings có chặn không | `.github/workflows/*` | Cấu hình GitHub |
+| 2 | Webhook không xác thực, bind `0.0.0.0`, không giới hạn body | `scripts/webhook_listener.py:31-49,210` | 13 |
+| 3 | 03 lỗi sau apply thành công: không bước nào xử lý, LXC bị bỏ lại | `03-autoscale-backend.yml:635-655` | 11 |
+| 4 | 04 chạy Terraform trong `/opt` nhưng không sync `scripts/`, `monitoring/` | `04-autoscale-in.yml:59-79` | 12 |
+| 5 | Freshness check không xét tier: alert FE cho phép xóa máy BE | `04:96`, `03:159` | 11, 12 |
+| 6 | 02 xóa DB không kiểm tra backup, không reset state | `02-destroy-infra.yml` | 7 |
+| 7 | Keepalived chỉ theo dõi Nginx. HAProxy chết thì mất đường ghi DB | `ansible/playbooks/02-setup-lb.yml:48-70` | 14 |
+| 8 | Rollback của 05 không kiểm chứng, bị bỏ qua khi job timeout | `05-app-deploy.yml:385-400` | 10 |
+| 9 | `iac_busy()` bỏ sót 00, 02, 06 | `scripts/webhook_listener.py:28` | 13 |
+| 10 | Không có trần pool (BE thứ 21 trùng VMID 171 của FE). Lock file Terraform chưa commit | `terraform/04-backend.tf`, `terraform/` | 3 |
+
+### Phân loại
+| Nhóm | Thành phần |
+|---|---|
+| **Giữ** | Đồ thị job của 06, `db06_workflow_gate.py`, `pve_cluster_policy.py`, `destroy_db_rbd_recovery.py`, playbook Patroni/etcd, migration, dashboard Grafana |
+| **Viết lại** | Workflow 00–05, `webhook_listener.py`, `scale_in_node.py`, `select_best_node.py`, `verify_tfplan.py` |
+| **Gộp** | Backend/frontend Terraform (105 dòng, gần như giống hệt); 2 chỗ sinh inventory; các đoạn ghi file atomic; export HOME/PATH (41 dòng có đường dẫn venv); CI `00-validate` + `06-replication-ci` |
+| **Ứng viên xóa** | `ansible/templates/haproxy-db.cfg.j2`, playbook `14`, biến `lxc_base_template` và `lxc_docker_template`: chỉ thấy trong CI hoặc chỗ khai báo. Playbook `17`: còn trong một test và `docs/08`. `site.yml`: còn trong `docs/15`. Tìm lại trước khi xóa |
+
+## 3. Nguyên tắc ghép nối
+
+Hiện các workflow phụ thuộc nhau qua file dùng chung mà nhiều bên cùng ghi. Bản mới theo năm quy tắc:
+
+| Quy tắc | Áp dụng |
+|---|---|
+| Mỗi state có phạm vi riêng | Autoscale chỉ mở state `app`, nên plan của nó không thể xóa DB hay LB |
+| Tính lại được thì không lưu | Bỏ `inventory.ini` dùng chung; mỗi job tự sinh từ `cluster.json` và capacity |
+| Giao tiếp qua input/output khai báo rõ | `provision` trả `created_vmids`; `compensate` chỉ dùng danh sách đó |
+| Truyền cấu hình vào | Template được chọn ở `preflight` rồi truyền vào Terraform bằng biến, Terraform không tự gọi script |
+| Cùng quy trình, khác luật | 01, 03, 04 dùng chung action "plan → gate → apply", mỗi nơi chọn một luật gate |
+
+Những phụ thuộc vẫn giữ: 06 cần DB do 01 tạo; 05, 03 và 04 cần DB HA do 06 tạo.
+
+### Hai Terraform state
+
+| State | Tài nguyên | Workflow được mở |
+|---|---|---|
+| `platform.tfstate` | DB, LB, observer, tunnel | 01, 02 |
+| `app.tfstate` | Backend, frontend | 01, 02, 03, 04 |
+
+- Tạo theo thứ tự `platform` → `app`, xóa theo thứ tự ngược lại.
+- Hai root không đọc state của nhau. IP lấy từ `cluster.json`.
+- Tách state giới hạn những gì Terraform có thể xóa. Token Proxmox vẫn có toàn quyền cho tới PR 16.
+
+### File trạng thái còn lại trong `/opt/meowcloud-iac/state`
+
+| File | Nơi ghi |
+|---|---|
+| `platform.tfstate`, `app.tfstate` | Terraform |
+| `autoscale.tfvars.json` (capacity) | 01 khởi tạo; 03, 04 cập nhật; 02 xóa |
+| `app-release*.json` | 01 bản baseline, 05 |
+| `meowcrud.json` | 01 bootstrap, 06 |
+
+**Capacity là số máy đã được xác nhận chạy tốt**, nên 03 chỉ ghi sau khi healthcheck đạt. Nếu lỗi trước đó, file vẫn giữ số cũ và `compensate` chỉ cần đưa hạ tầng về đúng số đó.
+
+### SSH key
+
+Hiện một key trên CT120 vào được root của cả máy ảo lẫn Proxmox host. Bản mới tách theo đích:
+
+| Key trên CT120 | Mở được | Ghi chú |
+|---|---|---|
+| `id_ed25519` (key hiện có) | Máy ảo | Giữ nguyên, vì public key đã nằm trong template 9100–9102 |
+| `id_ed25519_pve` (key mới) | Proxmox host | Chỉ nhận từ `192.168.150.20`; không đưa lên GitHub secret |
+
+- Key cũ được gỡ khỏi Proxmox ở PR 16, khi mọi workflow đã dùng key mới.
+- Tách key không bảo vệ được nếu CT120 bị chiếm, vì cả hai key đều ở đó. Lớp chặn chính vẫn là yêu cầu duyệt workflow của người ngoài.
+
+## 4. Cấu trúc đích
+
+```
+.github/
+  workflows/                 00 … 06, ci.yml, grafana-ci.yml
+  actions/ansible-env/       môi trường Ansible
+  actions/terraform-apply/   plan → gate → apply
+config/cluster.json          nguồn duy nhất: IP, VMID, node, baseline/max pool, VIP
+terraform/
+  platform/                  root có state riêng
+  app/                       root có state riêng
+  modules/app-pool/          dùng cho backend và frontend
+ansible/
+  roles/                     cách cài: database, backend, frontend, loadbalancer,
+                             observer, tunnel, lxc_exporter
+  playbooks/
+    deploy/                  platform.yml, app.yml
+    database/                bootstrap-ha, migrate, backup: thao tác có thứ tự
+    checks/                  chỉ đọc: verify, diagnose
+    monitoring/              security monitoring, webhook journal
+scripts/
+  meowcloud/                 config.py, state.py, inventory.py
+  *.py, *.sh                 lệnh nhỏ được workflow gọi
+apps/  packer/  monitoring/  tests/  docs/
+README.md
+```
+
+- Chia theo tool ở ngoài, theo trách nhiệm ở trong.
+- Chỉ playbook cài đặt thành role, vì 01, 03, 04 và 05 cùng dùng. Playbook Patroni/etcd giữ dạng playbook: chúng chạy một lần và có điểm kiểm tra xen giữa hai DB.
+- `app-pool` có hai nơi dùng gần như giống hệt nên đáng tách. Tunnel, LB, observer, DB không tách module.
+- `cluster.json`: Terraform đọc bằng `jsondecode(file())`, Python bằng `json`, Ansible bằng `-e @file`.
+- Trần pool 5 BE + 5 FE, khớp mức `grafana-ci` đang test.
+
+## 5. Sơ đồ job
+
+```
+01: preflight → platform → app → configure → verify → summary
+                                                └→ phần phụ thêm ở PR 8
+02: guard → destroy (app → platform) → verify-clean → summary
+06: giữ 19 job hiện có
+05: validate → build → migrate → deploy → verify → publish → summary
+                                    └─ lỗi ─→ rollback ─────┘
+03: admit → provision → configure → healthcheck → summary
+                └────────── lỗi sau apply ──→ compensate ─┘
+04: admit → drain → destroy → verify → summary
+               └ lỗi trước destroy → restore ─┘
+00: build → verify-templates → summary
+```
+
+### Lõi của 01
+
+| Job | Input | Việc làm | Output / điều kiện xong |
+|---|---|---|---|
+| `preflight` | Số BE, FE | Webhook đang tắt, đủ 3 loại template, DB chưa do Patroni quản lý | VMID và node của template |
+| `platform` | `cluster.json` | Plan → gate → apply root `platform` | DB, LB, observer, tunnel đã tạo |
+| `app` | Template, số máy | Plan → gate → apply root `app` | Backend, frontend đã tạo |
+| `configure` | Inventory tự sinh | Chờ SSH, chạy role database, tạo DB và user cho app (`bootstrap_meowcrud.py`), rồi role backend, frontend, loadbalancer | Ansible không lỗi |
+| `verify` | VIP | Kiểm tra `/`, `/lb-status`, `/api/health`, rồi ghi capacity và release baseline | Cả ba trả lời đúng |
+
+Sau 01, `/` là trang mặc định của Nginx. Giao diện MeowCloud chỉ có sau khi 05 deploy.
+
+- Terraform plan, gate và apply nằm chung một job. Tách ra thì phải lưu tfplan giữa các job, và plan có thể cũ khi apply.
+- `compensate`, `restore`, `rollback` là job riêng có `always()` và xét kết quả job trước, nên vẫn chạy khi job kia timeout.
+- `summary` báo đỏ khi job bắt buộc bị fail, cancel hoặc skip ngoài dự kiến, kể cả khi quay lui thành công. Dùng lại cách của `db06_workflow_gate.py`.
+
+## 6. Xử lý lỗi
+
+| Job | Thay đổi gì | Lỗi có thể gặp | Phát hiện bằng gì | Phương án | Tự động / thủ công |
+|---|---|---|---|---|---|
+| 01 platform, app | VM, LXC, firewall | Apply dở dang | `attempted` và không `applied` | Fail-closed, giữ state, in tài nguyên đã đổi | Thủ công |
+| 01 configure | Cấu hình guest | SSH hoặc apt tạm lỗi | Ansible recap | Retry có giới hạn | Tự động |
+| 01 ha-policy | HA rule của PVE | API lỗi | Đọc lại policy | Fail-closed | Thủ công |
+| 01 security-monitoring | Loki/Alloy, log của PVE | Playbook lỗi | Ansible recap | Fail-closed; job tùy chọn, hiện cảnh báo | Thủ công |
+| 02 destroy | Toàn bộ workload | RBD thiếu reference | State còn tài nguyên | Retry đúng một lần như hiện tại | Tự động |
+| 06 takeover | PGDATA, etcd, Patroni | Mọi lỗi | Gate hiện có | Fail-closed, chẩn đoán | Thủ công |
+| 05 migrate | Schema DB | Migration lỗi | Exit code, revision Alembic | Fail-closed, forward-fix | Thủ công |
+| 05 deploy | Container ứng dụng | Rollout hoặc smoke lỗi | Digest đang chạy, smoke qua VIP | Rollback theo digest rồi kiểm tra lại | Tự động |
+| 03 provision | LXC mới | Apply dở dang | `attempted` và không `applied` | Fail-closed; lần sau gate chặn vì state lệch capacity | Thủ công |
+| 03 configure, healthcheck | LXC mới, upstream LB, target Prometheus | Cài đặt lỗi, máy không khỏe | Healthcheck 3 lớp | Bù trừ: lưu chẩn đoán, gỡ khỏi LB và Prometheus, xóa đúng VMID vừa tạo, kiểm tra pool cũ | Tự động |
+| 03 compensate | Như trên | Plan xóa sai máy | Gate so danh sách VMID chính xác | Fail-closed | Thủ công |
+| 04 drain | Upstream LB | LB lỗi | `nginx -t`, probe VIP | Rollback cấu hình LB theo capacity cũ | Tự động |
+| 04 destroy | Một LXC | Destroy lỗi | State, API Proxmox | Fail-closed | Thủ công |
+| 00 build | Template Proxmox | Packer lỗi | Exit code, marker template | Fail-closed, không xóa template đang dùng | Thủ công |

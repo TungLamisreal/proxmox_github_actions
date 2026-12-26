@@ -1,0 +1,338 @@
+# Kế hoạch thực hiện: làm lại MeowCloud
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Mục tiêu:** làm lại MeowCloud trên branch `rebuild`, lõi trước: mỗi luồng chạy được trên lab rồi mới thêm phần phụ hoặc sang luồng tiếp.
+
+**Kiến trúc:** YAML chỉ điều phối. Logic nằm trong các lệnh Python ở `scripts/`, dùng chung package nhỏ `scripts/meowcloud/`. `config/cluster.json` là nguồn duy nhất của IP, VMID và số máy. Terraform có hai state: `platform` và `app`.
+
+**Công nghệ:** GitHub Actions, Terraform 1.9.8 với `bpg/proxmox` 0.119.0, Ansible core 2.21.5, Python 3, pytest.
+
+**Thiết kế:** [DESIGN.md](DESIGN.md)
+
+## Ràng buộc chung
+
+- Ngôn ngữ: code, comment, log, message của workflow, test, commit message và `README.md` dùng tiếng Anh. `DESIGN.md`, `PLAN.md` và tài liệu nội bộ dùng tiếng Việt. Comment, log tiếng Việt cũ được đổi khi viết lại file đó.
+- Không trigger workflow, không chạy `terraform apply/destroy`, không SSH hay gọi API vào cụm khi chưa được duyệt đúng lệnh đó.
+- Không push hay merge vào `main`. Mỗi PR một mục đích, nhắm vào `rebuild`.
+- Workflow được viết lại phải khai báo `permissions` tối thiểu, đọc cả token ID lẫn token secret của Proxmox từ GitHub secret, và truyền secret qua `env` thay vì chèn thẳng vào shell.
+- Lệnh SSH tới Proxmox dùng `id_ed25519_pve`; tới máy ảo dùng `id_ed25519`.
+- Không in secret. Không upload tfplan, state, inventory hay secret thành artifact.
+- Giữ concurrency group `meowcloud-iac-state`.
+- Phần an toàn làm cùng lúc với lõi, không để sau.
+- Khi playbook thành role, file playbook cũ chỉ còn gọi role đó, để workflow chưa viết lại vẫn dùng được. Xóa file cũ khi không còn nơi gọi.
+- Không tự rollback Terraform, PGDATA, etcd hay Patroni takeover.
+- Không xóa hay nới lỏng test chỉ để pass. Mỗi assertion so chuỗi được thay phải có dòng "assertion cũ → test mới" trong PR.
+- PR vừa refactor vừa sửa bug: commit refactor trước, sau đó mỗi bug một commit.
+- Dừng chờ duyệt sau mỗi PR, rồi hỏi 2 câu phỏng vấn.
+
+## Trường hợp dễ bị bỏ sót
+
+| Đầu vào hoặc tình huống | Hành vi mong đợi | PR |
+|---|---|---|
+| File trạng thái bị cắt cụt hoặc không phải JSON | Từ chối, nêu tên file; không coi là pool rỗng | 2 |
+| DB đang tồn tại nhưng không SSH được khi kiểm tra Patroni | Dừng trước apply; không coi là cụm mới | 6 |
+| Deploy lỗi khi chưa có manifest bản trước | Báo không thể rollback; không báo thành công | 10 |
+| Không gọi được Prometheus khi kiểm tra alert | Không đổi gì và báo lỗi; không hiểu nhầm là "không có alert" | 11, 12 |
+| Scale cả FE và BE, một bên lỗi, hoặc run bị cancel sau apply | `compensate` xóa mọi máy do lần chạy này tạo, không đụng máy khác | 11 |
+
+## Tiến độ
+
+| Chặng | PR | Mục đích | Trạng thái |
+|---|---|---|---|
+| Nền | 0 | Thiết kế và kế hoạch | Chờ duyệt |
+| | 1 | CI chạy mọi kiểm tra | Chưa làm |
+| | 2 | `cluster.json` và package Python dùng chung | Chưa làm |
+| Dựng và xóa | 3 | Terraform: hai state, module `app-pool` | Chưa làm |
+| | 4 | Ansible: môi trường chung và role lõi | Chưa làm |
+| | 5 | Action `terraform-apply` và gate | Chưa làm |
+| | 6 | **Workflow 01, lõi** | Chưa làm |
+| | 7 | **Workflow 02** → lab L1 | Chưa làm |
+| | 8 | Workflow 01, phần phụ | Chưa làm |
+| Database | 9 | **Workflow 06** → lab L2 | Chưa làm |
+| Ứng dụng | 10 | **Workflow 05** → lab L3 | Chưa làm |
+| Autoscale | 11 | **Workflow 03** | Chưa làm |
+| | 12 | **Workflow 04** → lab L4 | Chưa làm |
+| | 13 | **Webhook** → lab L5 | Chưa làm |
+| Hoàn thiện | 14 | Keepalived theo dõi HAProxy | Chưa làm |
+| | 15 | **Workflow 00** | Chưa làm |
+| | 16 | Siết quyền truy cập Proxmox → lab L6 | Chưa làm |
+| | 17 | Dọn dẹp và tài liệu | Chưa làm |
+
+PR 1 và 2 đã chi tiết tới từng bước. PR 3–17 chốt phạm vi, interface và test; các bước được viết thêm vào đây và duyệt khi bắt đầu PR đó, vì chúng phụ thuộc kết quả các PR trước.
+
+**Hoàn tác:** `git revert` trên `rebuild`. Nếu đã chạy trên lab, revert code không đưa hạ tầng về cũ; xử lý theo bảng lỗi trong DESIGN.md.
+
+Từ PR 3 tới khi được viết lại, workflow 03–06 trên `rebuild` chưa chạy được với state mới. Muốn demo bản cũ thì dùng `main`, trước mốc L1.
+
+---
+
+### PR 1: CI chạy mọi kiểm tra
+
+**Lý do:** test đang được liệt kê tay ở nhiều workflow, nên 5 file test không bao giờ chạy và file mới dễ bị quên.
+
+**File**
+- Tạo: `.github/workflows/ci.yml`, `requirements-dev.txt`
+- Xóa: `.github/workflows/00-validate-iac-pr.yml`, `.github/workflows/06-db-replication-ci.yml`
+- Sửa: chỗ nào còn nhắc tới hai workflow đã xóa
+
+**Tạo ra:** các job `unit`, `terraform`, `ansible`, `lint`, `patroni-image`, `summary`.
+
+- [ ] **Bước 1:** Tạo `requirements-dev.txt`, ghim phiên bản chính xác của `pytest`, `pyyaml` và `ansible-core==2.21.5`.
+- [ ] **Bước 2:** Tạo `ci.yml` chạy khi `pull_request`, không lọc path, `permissions: contents: read`, mọi job dùng `ubuntu-24.04`.
+  - `unit`: `python -m pytest tests monitoring/grafana/journal -v`
+  - `terraform`: `fmt -check`, `init -backend=false`, `validate` với Terraform 1.9.8
+  - `ansible`: `--syntax-check` cho mọi playbook. Playbook cần mật khẩu Vault thì chỉ parse YAML và in tên ra log
+  - `lint`: `actionlint`, `shellcheck`, `bash -n`
+  - `patroni-image`: chuyển nguyên phần build image và kiểm tra Docker inspect từ `06-db-replication-ci.yml`
+  - `summary`: `if: always()`, đỏ nếu có job nào ở trên không thành công
+- [ ] **Bước 3:** Chạy `git grep -n -e 00-validate-iac-pr -e 06-db-replication-ci`, sửa từng chỗ rồi xóa hai file cũ.
+- [ ] **Bước 4:** So `pytest --collect-only -q` với các hàm test trong source. Phải thấy đủ 5 file bị sót.
+- [ ] **Bước 5:** Khi được duyệt thì push và mở PR. Liệt kê lỗi lint có sẵn trong PR; chỉ bỏ qua một lỗi khi có lý do ghi ngay tại chỗ.
+- [ ] **Bước 6:** Chứng minh gate có tác dụng: push tạm một test sai, xác nhận `summary` đỏ, rồi gỡ đi.
+
+**Xong khi:** CI xanh trên Linux, đủ file test được thu thập, và lỗi cố ý đã làm `summary` đỏ.
+
+---
+
+### PR 2: Một nguồn thông tin về cụm
+
+**Lý do:** IP, VMID, số máy lặp ở Terraform, script, playbook và workflow. Inventory được sinh ở hai nơi.
+
+**File**
+- Tạo: `config/cluster.json`, `scripts/meowcloud/__init__.py`, `config.py`, `state.py`, `inventory.py`
+- Sửa: `scripts/scale_in_node.py`, `select_best_node.py`, `set_app_release.py`, `demo_release.py`, `db_ha_vip.py`
+- Test: `tests/test_cluster_config.py`, `tests/test_state_files.py`, `tests/test_inventory.py`
+
+**Tạo ra**
+- `config.load_cluster(path: Path = DEFAULT_PATH) -> dict`; lỗi thì raise `ConfigError`
+- `state.read_json(path: Path) -> dict`; lỗi thì raise `StateError` kèm tên file
+- `state.write_json_atomic(path: Path, data: dict, mode: int = 0o600) -> None`
+- `inventory.render(cluster: dict, backend_count: int, frontend_count: int) -> str`
+
+**Giá trị trong `cluster.json`**
+
+| Key | VMID đầu | IP đầu | Số lượng |
+|---|---|---|---|
+| `observer` | 121 | .21 | 1 |
+| `tunnels` | 131 | .51 | 3 |
+| `loadbalancers` | 141 | .61 | 2 |
+| `backend` | 151 | .101 | baseline 3, max 5 |
+| `frontend` | 171 | .171 | baseline 3, max 5 |
+| `databases` | 271 | .71 | 2 |
+
+Prefix mạng `192.168.150`, gateway `.1`, VIP `.100`, PVE API `.49`, node `node1`, `node2`, `node3`.
+
+- [ ] **Bước 1: Viết test trước**
+
+```python
+def test_overlapping_vmid_ranges_are_rejected(tmp_path):
+    data = load_cluster()
+    data["groups"]["backend"]["max"] = 21
+    path = tmp_path / "cluster.json"
+    path.write_text(json.dumps(data))
+    with pytest.raises(ConfigError, match="171"):
+        load_cluster(path)
+
+def test_truncated_state_is_refused(tmp_path):
+    path = tmp_path / "autoscale.tfvars.json"
+    path.write_text('{"backend_count": 3')
+    with pytest.raises(StateError, match="autoscale.tfvars.json"):
+        read_json(path)
+
+def test_failed_write_keeps_the_old_file(tmp_path, monkeypatch):
+    path = tmp_path / "state.json"
+    path.write_text('{"v": 1}')
+    monkeypatch.setattr(os, "replace", Mock(side_effect=OSError("disk")))
+    with pytest.raises(OSError):
+        write_json_atomic(path, {"v": 2})
+    assert json.loads(path.read_text()) == {"v": 1}
+    assert list(tmp_path.iterdir()) == [path]
+
+@pytest.mark.parametrize("backend,frontend", [(3, 3), (5, 4)])
+def test_inventory_matches_the_previous_renderer(backend, frontend):
+    new = render(load_cluster(), backend, frontend)
+    assert parse(new) == parse(render_inventory(backend, frontend))
+```
+
+`parse` là helper trong test, trả về `{group: {host: vars}}` để bỏ qua khác biệt về khoảng trắng và comment.
+
+- [ ] **Bước 2:** Chạy `python -m pytest tests/test_cluster_config.py tests/test_state_files.py tests/test_inventory.py -v`. Mong đợi: lỗi import.
+- [ ] **Bước 3:** Viết 4 hàm. File tạm phải nằm cùng thư mục với file đích để `os.replace` là atomic.
+- [ ] **Bước 4:** Chạy lại test. Mong đợi: pass hết. Commit.
+- [ ] **Bước 5:** Lưu output của renderer cũ làm fixture, cho test so sánh dùng fixture đó. Chuyển `scale_in_node.py` sang `inventory.render`, xóa `render_inventory`, sửa `test_network_gateway.py` để kiểm tra nội dung sinh ra. Commit.
+- [ ] **Bước 6:** Thay đoạn ghi atomic ở 4 script còn lại, mỗi script một commit, chạy test của script đó mỗi lần.
+
+**Xong khi:** inventory mới bằng bản cũ với cùng đầu vào, và không script nào còn tự ghi atomic riêng.
+
+---
+
+### PR 3: Terraform hai state
+
+**Lý do:** autoscale đang plan trên cả DB. Backend và frontend là hai file gần như giống hệt. Provider chưa được khóa và pool không có trần.
+**File:** tạo `terraform/platform/`, `terraform/app/`, `terraform/modules/app-pool/`, `scripts/render_inventory.py`, lock file `linux_amd64` cho mỗi root; xóa các file `.tf` cũ ở `terraform/`.
+**Interface**
+- Module `app-pool`: `name`, `count_total`, `vmid_start`, `ip_start`, `cores`, `memory_mb`, `node_map`, `security_group`, `template_vmid`, `template_node`.
+- Root `app`: `backend_count`, `frontend_count`, `backend_node_map`, `frontend_node_map`, `template_vmid`, `template_node`.
+- State: `/opt/meowcloud-iac/state/platform.tfstate` và `app.tfstate`.
+- `render_inventory.py --capacity FILE --output PATH`.
+
+**Đổi hành vi:** số máy vượt `max` bị từ chối; Terraform không còn gọi `select_lxc_template.py`.
+**Test:** `fmt`, `validate`; `terraform test` với provider giả lập cho 3 và 5 máy (đúng VMID, IP, gateway), 6 máy bị từ chối; root `app` không chứa resource nào của DB, LB, observer hay tunnel.
+
+### PR 4: Ansible: môi trường chung và role lõi
+
+**Lý do:** đường dẫn venv lặp trên 41 dòng; cùng một cách cài được 01, 03, 04, 05 gọi.
+**File:** tạo `.github/actions/ansible-env/action.yml`, role `database`, `backend`, `frontend`, `loadbalancer`, playbook `deploy/platform.yml` và `deploy/app.yml`; playbook `02`–`05` cũ chỉ còn gọi role.
+**Tạo ra:** action đặt `HOME`, `ANSIBLE_CONFIG`, `LANG`, `LC_ALL` qua `GITHUB_ENV` và venv qua `GITHUB_PATH`. `deploy/platform.yml` chạy `database`; `deploy/app.yml` chạy `backend`, `frontend`, rồi `loadbalancer`.
+**Giữ nguyên:** nội dung task. Đây là chuyển chỗ, chưa sửa hành vi.
+**Test:** `--syntax-check` mọi playbook; danh sách task trước và sau khi chuyển phải giống nhau (`--list-tasks`); template Nginx render đúng với 3 và 5 máy.
+
+### PR 5: Action `terraform-apply` và gate
+
+**Lý do:** 01, 03, 04 đều plan, kiểm tra rồi apply, mỗi nơi viết một kiểu.
+**File:** tạo `.github/actions/terraform-apply/action.yml`, `scripts/plan_gate.py`, `scripts/workflow_summary.py`; `plan_gate.py` thay `verify_tfplan.py` và đoạn Python trong `01:208-243`.
+**Interface**
+- Input của action: `root` (`platform` hoặc `app`), `policy`, `expected-vmids`, `var-file`. Output: `attempted`, `applied`, `created_vmids` (danh sách JSON).
+- `plan_gate.py --plan-json FILE --policy no-delete|scale-out|scale-in [--expected-vmids 154,174]`; exit 1 khi vi phạm.
+- `workflow_summary.py --required JOB... --results JSON`; exit 1 nếu có job bắt buộc khác `success`.
+
+| Luật | Cho phép |
+|---|---|
+| `no-delete` | Tạo mới, cập nhật; cấm xóa và tạo lại máy. Dùng cho 01 |
+| `scale-out` | Tạo đúng danh sách VMID; cấm xóa máy |
+| `scale-in` | Xóa đúng danh sách VMID; cấm tạo máy. Dùng cho 04 và `compensate` |
+
+**Test:** mỗi luật có ca hợp lệ và ca vi phạm (xóa DB, tạo lại máy, thừa VMID, thiếu VMID, gateway sai); apply lỗi thì `attempted=true`, `applied=false`; tfplan bị xóa ở mọi nhánh.
+
+### PR 6: Workflow 01, lõi
+
+**Lý do:** đây là khung cho mọi luồng khác. Bản cũ dồn mọi thứ vào một job và chỉ phát hiện Patroni sau khi đã apply.
+**File:** viết lại `01-provision-infra.yml` theo bảng "Lõi của 01" trong DESIGN.md; tạo `scripts/provision_preflight.py`.
+**Interface:** `provision_preflight.py` trả JSON `template_vmid`, `template_node`; exit 1 kèm việc cần làm. Dùng lại logic của `select_lxc_template.py`.
+**Kiểm tra Patroni:** hỏi API Proxmox xem VMID 271, 272 có tồn tại không. Không có thì là cụm mới. Có thì phải SSH đọc được marker; không SSH được thì dừng.
+**Sau `verify`:** ghi capacity và release baseline.
+**Tách SSH key:** thêm `pve_ssh_key_path` và `guest_ssh_key_path` vào `cluster.json`; `provision_preflight.py` dùng key Proxmox và dừng nếu key chưa có. Key cũ vẫn còn trên Proxmox cho các workflow chưa viết lại.
+**Chưa có trong bản này:** observer, tunnel, thứ tự khởi động, HA rule, security monitoring. Máy observer và tunnel vẫn được tạo, chỉ chưa cài.
+**Test:** thiếu từng loại template, webhook đang bật, có marker Patroni, DB có nhưng không SSH được, job bắt buộc bị skip.
+**Xong khi:** chạy trên lab, `/`, `/lb-status`, `/api/health` qua VIP trả lời đúng; chạy lại lần hai thì plan không có thay đổi.
+
+### PR 7: Workflow 02
+
+**Lý do:** cần xóa dựng lại nhiều lần để thử 01. Bản cũ không hỏi về backup và để lại state cũ.
+**File:** viết lại `02-destroy-infra.yml`; sửa `destroy_db_rbd_recovery.py` để đọc `platform.tfstate` và dùng key Proxmox.
+**Đổi hành vi:** xóa `app` trước, `platform` sau; thêm input `data_loss` với `backup-verified` và `discard-demo-data`. `backup-verified` kiểm tra có bản dump mới, không rỗng, nằm ngoài các máy sắp bị xóa. Chỉ xóa file capacity khi cả hai state đã trống.
+**Test:** sai chuỗi xác nhận, thiếu dump, dump rỗng; xóa `app` lỗi thì không đụng `platform`, giữ file capacity.
+
+### PR 8: Workflow 01, phần phụ
+
+**Lý do:** thêm sau khi lõi đã chạy ở L1. Observer phải xong trước autoscale.
+**Nội dung:** mỗi mục một commit:
+1. Role `lxc_exporter`, `observer`
+2. Role `tunnel`
+3. Kiểm tra service isolation
+4. Thứ tự khởi động và HA rule bằng `pve_cluster_policy.py`, đọc `platform.tfstate`, dùng key Proxmox
+5. Job security monitoring tùy chọn, phần chạy trên Proxmox dùng key Proxmox
+
+**Test:** lỗi security monitoring không làm đỏ phần bắt buộc nhưng hiện cảnh báo; HA rule được đọc lại sau khi áp dụng.
+
+### PR 9: Workflow 06
+
+**Lý do:** 05, 03 và 04 đều đòi DB HA.
+**Phạm vi:** giữ đồ thị job và logic Patroni/etcd. Chỉ đổi: dùng `ansible-env`, tự sinh inventory, chuyển playbook vào `database/` và `checks/` với tên mô tả thay cho số; `db06_pve_placement.py` dùng key Proxmox.
+**Test:** danh sách task trước và sau khi chuyển giống nhau; test takeover và preflight hiện có vẫn pass với đường dẫn mới.
+
+### PR 10: Workflow 05
+
+**Lý do:** vấn đề 8 trong DESIGN.md; `/health` còn trả `db_primary` cố định.
+**Đổi hành vi:** `rollback` thành job riêng, kiểm tra digest đang chạy và VIP; `/health` bỏ `db_primary`. Trường này chỉ thấy ở `apps/backend/app.py` và image baseline trong `packer/scripts/10-preload-web-images.sh`; image baseline sửa ở PR 15.
+**Tạm thời:** `migrate` và `deploy` nhận thêm lượt chạy tay từ `rebuild`. Gỡ trước merge cuối.
+**Test:** `tests/smoke_crud.sh` với PostgreSQL; rollback khi image lỗi; chưa có bản phát hành trước.
+
+### PR 11: Workflow 03
+
+**Lý do:** vấn đề 3 và 5 trong DESIGN.md.
+**File:** viết lại `03`, `select_best_node.py`; tạo `scripts/check_alert.py`.
+**Interface**
+- `check_alert.py --action scale_out|scale_in --target backend|frontend|both`; exit 0 là đang firing, 3 là không, 1 là lỗi. `both` yêu cầu cả hai tier đều firing.
+- `select_best_node.py` trả capacity đề xuất vào file tạm, không ghi file chính.
+
+**Luồng:** `provision` chạy luật `scale-out` với capacity đề xuất → `configure` → `healthcheck`, đạt thì ghi capacity.
+**Bù trừ:** lưu chẩn đoán không chứa secret → sinh inventory từ capacity cũ → cập nhật LB và Prometheus → apply root `app` bằng capacity cũ với luật `scale-in` và `created_vmids` → kiểm tra pool cũ và VIP.
+**Test:** lỗi trước apply (không có gì để dọn), giữa apply (fail-closed), sau apply (bù trừ), ghi capacity lỗi (bù trừ), bù trừ lỗi (đỏ, có hướng dẫn). Thêm các ca ở bảng "dễ bị bỏ sót".
+
+### PR 12: Workflow 04
+
+**Lý do:** vấn đề 4 và 5 trong DESIGN.md.
+**File:** viết lại `04`, `scale_in_node.py`.
+**Đổi hành vi:** chạy từ checkout thay vì copy code sang `/opt`; kiểm tra alert đúng tier; có `timeout-minutes`; ghi capacity ngay sau khi xóa máy thành công.
+**Test:** từ chối khi đang ở baseline; LB lỗi thì khôi phục LB theo capacity cũ; destroy lỗi thì dừng và giữ capacity; alert FE không cho phép scale-in BE.
+
+### PR 13: Webhook
+
+**Lý do:** vấn đề 2 và 9 trong DESIGN.md; service đang được cài tay.
+**File:** viết lại `scripts/webhook_listener.py`; tạo playbook cài systemd unit; sửa cấu hình Alertmanager trong role `observer`.
+**Đổi hành vi:** bearer token đọc từ file `0600`, so bằng `hmac.compare_digest`; body tối đa 64 KiB; kiểm tra bận với đủ 00–06; ref dispatch cấu hình được, mặc định `main`.
+**Test:** 401 khi thiếu hoặc sai token, 413 khi body quá lớn, 400 khi JSON sai, không dispatch khi có workflow đang chạy hoặc GitHub API lỗi.
+
+### PR 14: Keepalived theo dõi HAProxy
+
+**Lý do:** vấn đề 7 trong DESIGN.md.
+**File:** role `loadbalancer`, Vault.
+**Đổi hành vi:** mất HAProxy thì priority giảm đủ để VIP chuyển node. `auth_pass` chuyển vào Vault với giá trị mới, vì giá trị cũ đã nằm trong lịch sử public.
+**Lưu ý:** HAProxy do workflow 06 cấu hình. Nếu luôn bật kiểm tra thì cả hai LB bị giảm priority ngay sau khi chạy 01. Chỉ bật khi HAProxy đã được cấu hình.
+**Test:** nội dung cấu hình khi có và không có HAProxy. Failover trên lab ở L6.
+
+### PR 15: Workflow 00
+
+**Lý do:** khoảng 200 dòng Bash trong YAML. Làm sau cùng vì template cũ vẫn dùng được.
+**File:** viết lại `00`; tạo `scripts/verify_templates.sh`; sửa image baseline để `/health` khớp với app; Packer và các lệnh SSH tới Proxmox dùng key Proxmox.
+**Test:** thiếu template, sai marker, không xóa template đang dùng; `packer validate` trong CI.
+
+### PR 16: Siết quyền truy cập Proxmox
+
+**Lý do:** đang dùng token `root@pam`, tắt kiểm tra TLS và SSH host key; key cũ còn vào được Proxmox.
+**Thứ tự:** gỡ key cũ khỏi Proxmox, SSH known_hosts, TLS với CA của PVE, rồi user và token riêng. Mỗi phần một commit.
+**Kiểm tra trước khi gỡ key:** `git grep` không còn lệnh nào dùng `id_ed25519` để vào Proxmox, và 00, 01, 02, 06 đã chạy với key mới. Giữ một phiên root đang mở trên Proxmox trong lúc gỡ.
+**Rủi ro:** Proxmox có thể chỉ cho `root@pam` đặt một số tùy chọn LXC. Đọc tài liệu và thử một LXC trước. Nếu không được, giữ token và ghi rõ giới hạn.
+**Chủ repo tự làm:** tạo user, token và GitHub secret.
+
+### PR 17: Dọn dẹp và tài liệu
+
+**File:** các ứng viên xóa trong DESIGN.md, playbook cũ chỉ còn gọi role, `README.md` (tiếng Anh), `docs/`.
+**Nội dung README bắt buộc:** kiến trúc, cách demo, bằng chứng, giới hạn. Một giới hạn cần nêu: autoscale chạy theo sự kiện, không tự thay máy chết như AWS Auto Scaling Group.
+**Test:** PR có kết quả `git grep` cho từng file bị xóa; link nội bộ hợp lệ; mỗi số liệu trong README trỏ tới run hoặc log.
+
+---
+
+## Mốc chạy lab
+
+Chủ repo bật cụm khi được báo, và tự chạy hoặc duyệt từng lệnh.
+
+| Mốc | Sau | Việc làm | Dừng nếu |
+|---|---|---|---|
+| L1 | PR 7 | Xem phần chuẩn bị bên dưới. Từ `rebuild`: 01 → 01 lần hai → 02 → 01 | Plan có lệnh xóa ngoài dự kiến, hoặc 02 còn sót tài nguyên |
+| L2 | PR 9 | 01 đầy đủ, 06 `bootstrap-ha`, 06 `health` | Không có leader, hoặc replication không chạy |
+| L3 | PR 10 | 05 deploy, rồi deploy image lỗi để thử rollback | VIP không khỏe sau rollback |
+| L4 | PR 12 | 03 rồi 04. Cố ý gây lỗi healthcheck để thử `compensate` | Pool cũ hoặc VIP không khỏe |
+| L5 | PR 13 | Tạo tải thật, xem hệ thống tự thêm rồi tự bớt máy | Webhook gọi sai tier hoặc gọi lặp |
+| L6 | PR 16 | Dừng HAProxy xem VIP chuyển. Chạy trọn 02 → 00 → 01 → 06 → 05 → 03/04 | Bất kỳ bước nào đỏ |
+
+**Chuẩn bị L1, làm một lần**
+1. Dừng `meowcloud-webhook.service`.
+2. Kiểm tra template 9100–9102 và 9001–9003 còn trên cụm. Nếu thiếu, chạy 00 từ `main`.
+3. Tìm file sửa tay trong `/opt/meowcloud-iac`; ghi lại phiên bản Terraform trên CT120.
+4. Backup DB nếu còn muốn giữ dữ liệu.
+5. Tạo `id_ed25519_pve` trên CT120, thêm public key vào Proxmox kèm `from="192.168.150.20"`, thử đăng nhập. Chủ repo tự làm; không gửi private key qua chat. Xem trước file `authorized_keys` có dùng chung giữa các node không.
+6. Chạy 02 **từ `main`** để xóa lab cũ bằng code khớp state cũ. Giữ lại `terraform.tfstate` cũ sau khi đã trống.
+
+- `main` và `rebuild` dùng chung cụm. Sau L1, không chạy workflow hạ tầng từ `main`.
+- Giữ webhook tắt tới hết PR 13, vì bản cũ luôn dispatch `main`.
+
+## Merge cuối
+
+Một PR từ `rebuild` vào `main`, chủ repo tự merge. PR này chạm `apps/**` nên sẽ kích hoạt workflow 05. Trước khi merge: bật sẵn cụm, hoặc đặt `MEOWCLOUD_APP_CICD_ENABLED=false`.
+
+## Việc của chủ repo
+
+Trước khi push bất cứ gì: vào GitHub Settings → Actions → General, yêu cầu duyệt workflow của **mọi** người đóng góp bên ngoài.
