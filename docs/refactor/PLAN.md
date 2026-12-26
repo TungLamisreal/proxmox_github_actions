@@ -77,7 +77,7 @@
 | | 5 | Action `terraform-apply` và gate | Xong (PR 56) |
 | | 6 | **Workflow 01, lõi** | Xong (PR 57) |
 | | 7 | **Workflow 02** → lab L1 | Xong (PR 58) |
-| | 8 | Workflow 01, phần phụ | Chưa làm |
+| | 8 | Workflow 01, phần phụ | Code xong, chờ chạy thật |
 | Database | 9 | **Workflow 06** → lab L2 | Chưa làm |
 | Ứng dụng | 10 | **Workflow 05** → lab L3 | Chưa làm |
 | Autoscale | 11 | **Workflow 03** | Chưa làm |
@@ -369,18 +369,53 @@ def test_inventory_matches_the_previous_renderer(backend, frontend):
 **Sửa:** giá trị giữ chỗ đổi thành 100. Không máy nào được tạo từ số này, vì gate `destroy` từ chối mọi lệnh tạo.
 **Test:** CI lấy đúng biến của `02` và chạy `plan -destroy` với state không rỗng. Giá trị cũ làm bước này lỗi.
 
+### Kết quả lab L1 (2026-12-27)
+
+| Lượt chạy | Kết quả | Bằng chứng |
+|---|---|---|
+| `01` lần 1, run 52010067292 | Đạt, khoảng 10 phút | 14 máy đúng node; 9 lần gọi API chia đều cho 3 backend; VIP ở `lb-master` |
+| `01` lần 2, run 52011712945 | Đạt, 3 phút 20 giây | Proxmox không có tác vụ máy nào sau lần 1; giờ khởi động máy và container không đổi |
+| `02`, run 52012440217 | Lỗi, chưa xóa gì | Xem mục trên |
+| `02`, run 52014445025 | Đạt, khoảng 4 phút | Không sót máy hay ổ đĩa, hai state trống, file capacity đã xóa |
+
+**Chưa thử thật:** nhánh sửa tham chiếu RBD của `02`.
+
 ### PR 8: Workflow 01, phần phụ
 
 **Lý do:** thêm sau khi lõi đã chạy ở L1. Observer phải xong trước autoscale.
-**Nội dung:** mỗi mục một commit:
-1. Role `lxc_exporter`, `observer`
-2. Role `tunnel`
-3. Kiểm tra service isolation
-4. Thứ tự khởi động và HA rule bằng `pve_cluster_policy.py`, đọc `platform.tfstate`, dùng key Proxmox. Chấp nhận trạng thái `ignored`: gỡ được khi xóa, và không tự đổi về `started`
-5. Job security monitoring tùy chọn, phần chạy trên Proxmox dùng key Proxmox
 
+```
+configure: DB → app, LB → exporter, observer → tunnel
+verify:    VIP → định danh, dịch vụ từng máy → ghi capacity
+             ├→ high-availability        bắt buộc
+             └→ security-monitoring      tùy chọn, lỗi thì chỉ cảnh báo
+```
+
+| Phần | Thay đổi | Đổi hành vi |
+|---|---|---|
+| Role `tunnel` | Thay `01-setup-tunnels.yml` | Token nằm trong file chỉ root đọc được; đổi token thì có hiệu lực ở lần chạy sau; chỉ xong khi Cloudflare nhận kết nối; route sai thì dừng, không tự sửa |
+| Role `observer`, `lxc_exporter` | Thay `06`, `08` | Số vCPU và ngưỡng 3 máy lấy từ `cluster.json`. Cấu hình sinh ra giống hệt bản cũ với 3 và 5 máy |
+| `ha_policy.py` | Thay `pve_cluster_policy.py` | Dịch vụ mới ở trạng thái `ignored`; không ghi đè trạng thái bạn đã chọn; `02` gỡ được mọi trạng thái |
+| `preflight` | Thêm kiểm tra | Thiếu một node hoặc thiếu token tunnel thì dừng trước khi tạo máy |
+
+**HA và SSD:** ở trạng thái `ignored`, HA không tự chuyển máy khi node chết. Đây là chủ ý, để máy không cùng bật lên trên một SSD. Muốn demo failover thì đổi từng dịch vụ sang `started` trên giao diện Proxmox.
+
+**Bỏ, kèm lý do**
+- Thứ tự khởi động và độ trễ theo node: mọi máy đã tắt tự khởi động. Độ trễ 30/30/90 vẫn còn trên ba node.
+- Dọn rule node-affinity đời cũ: cụm không còn rule nào.
+- Chuyển log firewall từ node trong `01`: cả ba node đang có cấu hình giống hệt file trong repo, và `02` không xóa. Node cài lại thì chạy `deploy/security.yml -e security_install_pve_forwarders=true`.
+- `site.yml`: không workflow hay script nào gọi.
+
+| Assertion cũ | Test mới |
+|---|---|
+| Chuỗi cấu hình alert trong `test_alert_batching` | `test_observer_role`: đọc cấu hình đã sinh ra |
+| Chuỗi sửa route trong `test_network_gateway` | Thử route đúng, sai và gần giống |
+| `grep` playbook observer trong `grafana-ci` | Kiểm tra etcd trước và sau Grafana; địa chỉ Grafana được gọi thật từ CT120 |
+| 21 test của `pve_cluster_policy` | `test_ha_policy`: Proxmox giả, gồm chạy lại, dở dang, rule lạ, node chết, thay đổi không được lưu |
+| Template kế tiếp được dùng khi node đầu offline | Thiếu node thì dừng; template kế tiếp được dùng khi template đầu hỏng |
+
+**Chưa kiểm chứng:** hai role mới, HA và security monitoring chưa chạy trên máy thật.
 **Test chập chờn cần xử lý:** bước kiểm tra dashboard bằng browser trong `grafana-ci` lúc đỏ lúc xanh. Run 43712605063 (tháng 11) và 51962090446 đỏ; run 51961763357 xanh dù code dashboard không đổi. Log của lần đỏ báo `frontend-05 outside 820px viewport`. Nghi vấn, chưa đo: Grafana xếp chồng các bảng khi vùng nội dung hẹp hơn 768px, và cửa sổ 820px trừ thanh bên thì sát ngưỡng đó. Bước tiếp: in chiều rộng thật và vị trí hai bảng, chụp màn hình khi lỗi, rồi mới sửa.
-**Test:** lỗi security monitoring không làm đỏ phần bắt buộc nhưng hiện cảnh báo; HA rule được đọc lại sau khi áp dụng.
 
 ### PR 9: Workflow 06
 
@@ -406,6 +441,8 @@ def test_inventory_matches_the_previous_renderer(backend, frontend):
 **Luồng:** `provision` chạy luật `scale-out` với capacity đề xuất → `configure` → `healthcheck`, đạt thì ghi capacity.
 **Bù trừ:** lưu chẩn đoán không chứa secret → sinh inventory từ capacity cũ → cập nhật LB và Prometheus → apply root `app` bằng capacity cũ với luật `scale-in` và `created_vmids` → kiểm tra pool cũ và VIP.
 **Test:** lỗi trước apply (không có gì để dọn), giữa apply (fail-closed), sau apply (bù trừ), ghi capacity lỗi (bù trừ), bù trừ lỗi (đỏ, có hướng dẫn). Thêm các ca ở bảng "dễ bị bỏ sót".
+
+**Tốc độ:** bản cũ mất 137 đến 446 giây (31/10 đến 9/11), trong đó Terraform chỉ 25 đến 41 giây; phần còn lại là chạy playbook lên cả máy cũ. Mục tiêu khoảng 2 phút: chỉ cài máy mới và cập nhật những máy phải biết danh sách mới.
 
 ### PR 12: Workflow 04
 
@@ -433,6 +470,8 @@ def test_inventory_matches_the_previous_renderer(backend, frontend):
 
 **Lý do:** khoảng 200 dòng Bash trong YAML. Làm sau cùng vì template cũ vẫn dùng được.
 **File:** viết lại `00`; tạo `scripts/verify_templates.sh`; sửa image baseline để `/health` khớp với app; Packer và các lệnh SSH tới Proxmox dùng key Proxmox.
+**Gộp template:** còn một template app và một template DB, cộng máy gốc 9000. `01` tìm node đang giữ template thay vì dùng bảng cố định. Trước khi xóa template thừa, thử HA chuyển một template tạm khi tắt node3 rồi clone từ nó. Không được thì giữ cách cũ.
+**Template observer:** cài sẵn Grafana, Loki và Alloy. Cấu hình và mật khẩu vẫn do Ansible đưa vào.
 **Test:** thiếu template, sai marker, không xóa template đang dùng; `packer validate` trong CI.
 
 ### PR 16: Siết quyền truy cập Proxmox
