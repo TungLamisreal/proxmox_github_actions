@@ -5,10 +5,10 @@ Does not connect to Proxmox, Docker or PostgreSQL. Workflow owns rollout and hea
 """
 import argparse
 import json
-import os
 import pathlib
 import re
-import tempfile
+
+from meowcloud.state import write_json_atomic
 
 V1_SHA = "cd32cd5031cc37096fc64d0507d9328ae2329f32"
 PREFIX = "ghcr.io/tunglamisreal/proxmox_github_actions/"
@@ -46,22 +46,6 @@ def validate_saved_release(data, target):
     return data
 
 
-def atomic_write(path, payload):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, temporary = tempfile.mkstemp(prefix=".demo-release-", dir=path.parent)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            os.fchmod(stream.fileno(), 0o600)
-            json.dump(payload, stream, indent=2)
-            stream.write("\n")
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, path)
-    finally:
-        if os.path.exists(temporary):
-            os.unlink(temporary)
-
-
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("action", choices=["resolve", "publish", "checkpoint"])
@@ -75,7 +59,7 @@ def main():
             parser.error("The baseline image is not a versioned CRUD checkpoint")
         source = directory / "app-release.json"
         release = validate_saved_release(json.loads(source.read_text(encoding="utf-8")), args.target)
-        atomic_write(directory / ("app-release-" + args.target + ".json"), release)
+        write_json_atomic(directory / ("app-release-" + args.target + ".json"), release)
         print("PASS: archived checked " + args.target + " release")
         return
     release = select(args.target, directory)
@@ -84,7 +68,7 @@ def main():
         return
     if args.confirm != "PUBLISH-VERIFIED-RELEASE":
         parser.error("Publishing requires an explicit verified-rollout confirmation")
-    atomic_write(directory / "app-release.json", release)
+    write_json_atomic(directory / "app-release.json", release)
     print("PASS: published validated " + args.target + " release after successful rollout")
 
 

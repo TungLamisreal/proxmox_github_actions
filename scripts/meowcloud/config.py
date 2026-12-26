@@ -1,0 +1,57 @@
+import json
+from pathlib import Path
+
+DEFAULT_PATH = Path(__file__).resolve().parents[2] / "config" / "cluster.json"
+FIXED_GROUPS = ("observer", "tunnels", "loadbalancers", "databases")
+POOLS = ("backend", "frontend")
+
+
+class ConfigError(ValueError):
+    pass
+
+
+def vmid(cluster, group, index):
+    return cluster["groups"][group]["first_vmid"] + index
+
+
+def address(cluster, group, index):
+    return f"{cluster['network']['prefix']}.{cluster['groups'][group]['first_host'] + index}"
+
+
+def load_cluster(path=DEFAULT_PATH):
+    try:
+        cluster = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise ConfigError(f"Cannot read {path}: {type(error).__name__}") from None
+    if not isinstance(cluster, dict):
+        raise ConfigError(f"{path} must contain a JSON object")
+    try:
+        _validate(cluster)
+    except KeyError as error:
+        raise ConfigError(f"{path} is missing {error}") from None
+    return cluster
+
+
+def _validate(cluster):
+    if not cluster["nodes"]:
+        raise ConfigError("nodes is empty")
+    network = cluster["network"]
+    vmids = {}
+    addresses = {network[name]: name for name in ("gateway", "pve_api", "vip")}
+
+    for group in FIXED_GROUPS + POOLS:
+        values = cluster["groups"][group]
+        size = values["max"] if group in POOLS else values["count"]
+        if group in POOLS and not 1 <= values["baseline"] <= size:
+            raise ConfigError(f"{group}: baseline must be between 1 and max")
+        if not 1 <= values["first_host"] <= values["first_host"] + size - 1 <= 254:
+            raise ConfigError(f"{group}: addresses leave the subnet {network['prefix']}.0/24")
+        for index in range(size):
+            _claim(vmids, vmid(cluster, group, index), group, "VMID")
+            _claim(addresses, address(cluster, group, index), group, "address")
+
+
+def _claim(owners, value, owner, kind):
+    if value in owners:
+        raise ConfigError(f"{kind} {value} is used by both {owners[value]} and {owner}")
+    owners[value] = owner

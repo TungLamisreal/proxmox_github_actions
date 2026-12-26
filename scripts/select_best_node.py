@@ -7,9 +7,13 @@ import argparse
 import ssl
 import urllib.request
 
+from meowcloud.config import load_cluster, vmid as guest_vmid
+from meowcloud.state import StateError, read_json, write_json_atomic
+
+STATE_FILE = "/opt/meowcloud-iac/state/autoscale.tfvars.json"
+
 # Khóa bảo vệ cứng (Không bao giờ chạm vào các VM này)
 PROTECTED_VMIDS = {120, 9000, 9001, 9002, 9003}
-DEFAULT_PVE_NODES = ["node1", "node2", "node3"]
 
 def parse_args():
     parser = argparse.ArgumentParser(description="MeowCloud Auto-Scale Node Selector")
@@ -48,18 +52,18 @@ def get_guest_ram_requested(tf_file, default_mb=1024):
 
 def load_current_state(state_file):
     if os.path.exists(state_file):
-        with open(state_file, 'r') as f:
-            return json.load(f)
+        return read_json(state_file)
+    groups = load_cluster()["groups"]
     return {
-        "backend_count": 3,
-        "frontend_count": 3,
+        "backend_count": groups["backend"]["baseline"],
+        "frontend_count": groups["frontend"]["baseline"],
         "backend_node_map": {},
         "frontend_node_map": {}
     }
 
-def count_existing_scaled_containers(state):
+def count_existing_scaled_containers(state, pve_nodes):
     """Đếm số lượng LXC sinh thêm (Auto-scale) đang được gán trên từng Node."""
-    counts = {node: 0 for node in DEFAULT_PVE_NODES}
+    counts = {node: 0 for node in pve_nodes}
     for _, node in state.get("backend_node_map", {}).items():
         counts[node] = counts.get(node, 0) + 1
     for _, node in state.get("frontend_node_map", {}).items():
@@ -85,11 +89,15 @@ def main():
     print(f"[*] Nhu cầu: Backend = {ram_be_mb}MB | Frontend = {ram_fe_mb}MB", file=sys.stderr)
     print(f"[*] Dự phòng Host/Ceph: {args.ram_reserve_mb}MB mỗi Node\n", file=sys.stderr)
 
-    state = load_current_state("/opt/meowcloud-iac/state/autoscale.tfvars.json")
-    scaled_counts = count_existing_scaled_containers(state)
+    cluster = load_cluster()
+    try:
+        state = load_current_state(STATE_FILE)
+    except StateError as error:
+        sys.exit(f"[!] {error}")
+    scaled_counts = count_existing_scaled_containers(state, cluster["nodes"])
 
-    next_be_vmid = 151 + state["backend_count"]
-    next_fe_vmid = 171 + state["frontend_count"]
+    next_be_vmid = guest_vmid(cluster, "backend", state["backend_count"])
+    next_fe_vmid = guest_vmid(cluster, "frontend", state["frontend_count"])
 
     queue = []
     for _ in range(args.add_be):
@@ -174,16 +182,12 @@ def main():
             state["frontend_count"] += 1
             state["frontend_node_map"][alloc["vmid"]] = alloc["node"]
 
-    output_json = json.dumps(state, indent=2)
-
     if args.dry_run:
         print("[*] CHẾ ĐỘ DRY-RUN: In bản nháp state file:", file=sys.stderr)
-        print(output_json)
+        print(json.dumps(state, indent=2))
     else:
-        os.makedirs("/opt/meowcloud-iac/state", exist_ok=True)
-        with open("/opt/meowcloud-iac/state/autoscale.tfvars.json", "w") as f:
-            f.write(output_json)
-        print(f"[*] Đã ghi đè {len(allocations)} máy mới vào /opt/meowcloud-iac/state/autoscale.tfvars.json", file=sys.stderr)
+        write_json_atomic(STATE_FILE, state)
+        print(f"[*] Đã ghi đè {len(allocations)} máy mới vào {STATE_FILE}", file=sys.stderr)
 
     sys.exit(0)
 

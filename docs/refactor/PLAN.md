@@ -43,7 +43,7 @@
 |---|---|---|---|
 | Nền | 0 | Thiết kế và kế hoạch | Xong |
 | | 1 | CI chạy mọi kiểm tra | PR 52, chờ CI xanh và merge |
-| | 2 | `cluster.json` và package Python dùng chung | Chưa làm |
+| | 2 | `cluster.json` và package Python dùng chung | Code xong ở local; chờ PR 1 merge |
 | Dựng và xóa | 3 | Terraform: hai state, module `app-pool` | Chưa làm |
 | | 4 | Ansible: môi trường chung và role lõi | Chưa làm |
 | | 5 | Action `terraform-apply` và gate | Chưa làm |
@@ -95,6 +95,7 @@ Từ PR 3 tới khi được viết lại, workflow 03–06 trên `rebuild` chư
 **Ghi chú khi làm**
 - Trên Windows: 200 pass, 32 fail. 27 lỗi do Python gọi `bash` của WSL đang hỏng, 5 lỗi do quyền file kiểu Linux. Trên Linux, job `unit` xanh ngay lần chạy đầu.
 - Phiên bản collection trong `ansible/requirements.yml` là bản mới nhất ngày 2026-12-26, chỉ dùng cho CI. So với bản trên CT120 ở L1.
+- Collection tải từ GitHub, vì ngày 2026-12-26 Galaxy lỗi 503 làm CI của PR 53 đỏ. `--no-deps` bỏ qua `community.library_inventory_filtering_v1`: gói này chỉ phục vụ inventory plugin, repo không dùng.
 - `shell: bash` trên GitHub bật sẵn `pipefail`, nên `lệnh | grep -q` có thể báo lỗi dù kết quả đúng. Dùng `grep ... >/dev/null`.
 
 **Xong khi:** CI xanh trên Linux, đủ file test được thu thập, và một job lỗi đã làm `summary` đỏ.
@@ -107,10 +108,11 @@ Từ PR 3 tới khi được viết lại, workflow 03–06 trên `rebuild` chư
 
 **File**
 - Tạo: `config/cluster.json`, `scripts/meowcloud/__init__.py`, `config.py`, `state.py`, `inventory.py`
-- Sửa: `scripts/scale_in_node.py`, `select_best_node.py`, `set_app_release.py`, `demo_release.py`, `db_ha_vip.py`
-- Test: `tests/test_cluster_config.py`, `tests/test_state_files.py`, `tests/test_inventory.py`
+- Sửa: `scripts/scale_in_node.py`, `select_best_node.py`, `set_app_release.py`, `demo_release.py`, `db_ha_vip.py`, `bootstrap_meowcrud.py`
+- Test: `tests/test_cluster_config.py`, `tests/test_state_files.py`, `tests/test_inventory.py`, `tests/test_scale_in_node.py`, `tests/test_select_best_node.py`; `pytest.ini` để test import được `scripts/`
 
 **Tạo ra**
+- `config.vmid(cluster, group, index) -> int`, `config.address(cluster, group, index) -> str`
 - `config.load_cluster(path: Path = DEFAULT_PATH) -> dict`; lỗi thì raise `ConfigError`
 - `state.read_json(path: Path) -> dict`; lỗi thì raise `StateError` kèm tên file
 - `state.write_json_atomic(path: Path, data: dict, mode: int = 0o600) -> None`
@@ -129,7 +131,7 @@ Từ PR 3 tới khi được viết lại, workflow 03–06 trên `rebuild` chư
 
 Prefix mạng `192.168.150`, gateway `.1`, VIP `.100`, PVE API `.49`, node `node1`, `node2`, `node3`.
 
-- [ ] **Bước 1: Viết test trước**
+- [x] **Bước 1: Viết test trước**
 
 ```python
 def test_overlapping_vmid_ranges_are_rejected(tmp_path):
@@ -163,13 +165,20 @@ def test_inventory_matches_the_previous_renderer(backend, frontend):
 
 `parse` là helper trong test, trả về `{group: {host: vars}}` để bỏ qua khác biệt về khoảng trắng và comment.
 
-- [ ] **Bước 2:** Chạy `python -m pytest tests/test_cluster_config.py tests/test_state_files.py tests/test_inventory.py -v`. Mong đợi: lỗi import.
-- [ ] **Bước 3:** Viết 4 hàm. File tạm phải nằm cùng thư mục với file đích để `os.replace` là atomic.
-- [ ] **Bước 4:** Chạy lại test. Mong đợi: pass hết. Commit.
-- [ ] **Bước 5:** Lưu output của renderer cũ làm fixture, cho test so sánh dùng fixture đó. Chuyển `scale_in_node.py` sang `inventory.render`, xóa `render_inventory`, sửa `test_network_gateway.py` để kiểm tra nội dung sinh ra. Commit.
-- [ ] **Bước 6:** Thay đoạn ghi atomic ở 4 script còn lại, mỗi script một commit, chạy test của script đó mỗi lần.
+- [x] **Bước 2:** Chạy `python -m pytest tests/test_cluster_config.py tests/test_state_files.py tests/test_inventory.py -v`. Mong đợi: lỗi import.
+- [x] **Bước 3:** Viết 4 hàm. File tạm phải nằm cùng thư mục với file đích để `os.replace` là atomic.
+- [x] **Bước 4:** Chạy lại test. Mong đợi: pass hết. Commit.
+- [x] **Bước 5:** Lưu output của renderer cũ làm fixture, cho test so sánh dùng fixture đó. Chuyển `scale_in_node.py` sang `inventory.render`, xóa `render_inventory`, sửa `test_network_gateway.py` để kiểm tra nội dung sinh ra. Commit.
+- [x] **Bước 6:** Thay đoạn ghi atomic ở 5 script còn lại, mỗi script một commit, chạy test của script đó mỗi lần.
 
-**Xong khi:** inventory mới bằng bản cũ với cùng đầu vào, và không script nào còn tự ghi atomic riêng.
+**Ghi chú khi làm**
+- Hành vi giữ nguyên, trừ hai điểm: file capacity được ghi atomic, và file hỏng thì báo lỗi ngắn thay cho traceback. Exit code vẫn là 1, không phải 3 (3 nghĩa là bỏ qua).
+- Inventory mới khớp bản do `scale_in_node.py` cũ sinh (fixture) và bản trong `07-ansible-generator.tf` (so một lần khi làm PR).
+- `db06_etcd_pki.py` vẫn tự ghi vì đó là certificate, không phải JSON.
+- `cluster.json` chưa phải nguồn duy nhất: Terraform chuyển sang đọc nó ở PR 3, playbook ở PR 4, IP trong script và workflow còn lại khi viết lại từng luồng.
+- Trần `max` mới được dùng để kiểm tra trùng VMID, IP; chưa chặn scale-out.
+
+**Xong khi:** inventory mới bằng bản cũ với cùng đầu vào, và không script nào còn tự ghi file JSON atomic riêng.
 
 ---
 
@@ -241,7 +250,7 @@ def test_inventory_matches_the_previous_renderer(backend, frontend):
 4. Thứ tự khởi động và HA rule bằng `pve_cluster_policy.py`, đọc `platform.tfstate`, dùng key Proxmox
 5. Job security monitoring tùy chọn, phần chạy trên Proxmox dùng key Proxmox
 
-**Test chập chờn cần xử lý:** bước kiểm tra dashboard bằng browser trong `grafana-ci` lúc đỏ lúc xanh. Run 43712605063 (tháng 11) và 51962090446 đỏ; run 51961763357 xanh dù code dashboard không đổi. Đọc log để tìm nguyên nhân, không chỉ tăng timeout.
+**Test chập chờn cần xử lý:** bước kiểm tra dashboard bằng browser trong `grafana-ci` lúc đỏ lúc xanh. Run 43712605063 (tháng 11) và 51962090446 đỏ; run 51961763357 xanh dù code dashboard không đổi. Log của lần đỏ báo `frontend-05 outside 820px viewport`. Nghi vấn, chưa đo: Grafana xếp chồng các bảng khi vùng nội dung hẹp hơn 768px, và cửa sổ 820px trừ thanh bên thì sát ngưỡng đó. Bước tiếp: in chiều rộng thật và vị trí hai bảng, chụp màn hình khi lỗi, rồi mới sửa.
 **Test:** lỗi security monitoring không làm đỏ phần bắt buộc nhưng hiện cảnh báo; HA rule được đọc lại sau khi áp dụng.
 
 ### PR 9: Workflow 06

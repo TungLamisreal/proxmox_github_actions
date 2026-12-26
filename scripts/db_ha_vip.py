@@ -7,9 +7,9 @@ DB HA health gate. Never dump password or authentication token.
 """
 import argparse
 import json
-import os
 from pathlib import Path
-import tempfile
+
+from meowcloud.state import write_json_atomic
 
 STATE = Path("/opt/meowcloud-iac/state/meowcrud.json")
 WRITER_VIP = "192.168.150.100"
@@ -38,21 +38,8 @@ def activate(path=STATE):
     if config["db_host"] == WRITER_VIP:
         print("PASS: DB writer VIP state already active")
         return False
-    # Atomic replacement in same directory with private permissions.
-    fd, name = tempfile.mkstemp(prefix=".meowcrud-vip-", dir=state.parent)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            os.fchmod(stream.fileno(), 0o600)
-            config["db_host"] = WRITER_VIP
-            json.dump(config, stream, indent=2)
-            stream.write("\n")
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(name, state)
-        state.chmod(0o600)
-    finally:
-        if os.path.exists(name):
-            os.unlink(name)
+    config["db_host"] = WRITER_VIP
+    write_json_atomic(state, config)
     print("PASS: app database endpoint published as 192.168.150.100:5432")
     return True
 

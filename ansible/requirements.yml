@@ -1,8 +1,11 @@
 ---
 collections:
-  - name: ansible.posix
+  - name: https://github.com/ansible-collections/ansible.posix.git
+    type: git
     version: 2.2.2
-  - name: community.docker
+  - name: https://github.com/ansible-collections/community.docker.git
+    type: git
     version: 5.4.2
-  - name: community.general
+  - name: https://github.com/ansible-collections/community.general.git
+    type: git
     version: 14.1.0
