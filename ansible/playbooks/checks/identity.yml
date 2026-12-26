@@ -1,0 +1,29 @@
+---
+- name: Check that cloned machines do not share an identity
+  hosts: all
+  become: true
+  gather_facts: false
+  any_errors_fatal: true
+  tasks:
+    - name: Read the machine ID
+      ansible.builtin.command: cat /etc/machine-id
+      register: identity_machine_id
+      changed_when: false
+
+    - name: Read the assigned addresses
+      ansible.builtin.command: hostname -I
+      register: identity_addresses
+      changed_when: false
+
+    - name: Require the address from the inventory
+      ansible.builtin.assert:
+        that: ansible_host in identity_addresses.stdout.split()
+
+    - name: Require a unique machine ID on every machine
+      ansible.builtin.assert:
+        that:
+          - identity_ids | reject('equalto', '') | list | length == ansible_play_hosts_all | length
+          - identity_ids | unique | length == identity_ids | length
+      vars:
+        identity_ids: "{{ ansible_play_hosts_all | map('extract', hostvars, ['identity_machine_id', 'stdout']) | list }}"
+      run_once: true

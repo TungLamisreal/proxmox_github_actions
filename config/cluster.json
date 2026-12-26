@@ -7,6 +7,20 @@
     "pve_api": "192.168.150.49",
     "vip": "192.168.150.100"
   },
+  "ssh": {
+    "guest_key": "/home/github-runner/.ssh/id_ed25519",
+    "pve_key": "/home/github-runner/.ssh/id_ed25519_pve"
+  },
+  "templates": {
+    "storage": "shared-fs",
+    "archives": {
+      "loadbalancer": "meowcloud-lxc-lb-debian12-v2.tar.zst",
+      "observer": "meowcloud-lxc-observer-debian12-v2.tar.zst",
+      "tunnel": "meowcloud-lxc-tunnel-debian12-v2.tar.zst"
+    },
+    "app": [9100, 9101, 9102],
+    "database": {"node1": 9001, "node2": 9002, "node3": 9003}
+  },
   "groups": {
     "observer": {"first_vmid": 121, "first_host": 21, "count": 1},
     "tunnel": {"first_vmid": 131, "first_host": 51, "count": 3},

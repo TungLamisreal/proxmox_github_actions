@@ -15,10 +15,10 @@ variable "proxmox_api_token_secret" {
 
 variable "ssh_private_key_path" {
   type    = string
-  default = "/home/github-runner/.ssh/id_ed25519"
+  default = null
 }
 
 variable "ssh_public_key_path" {
   type    = string
-  default = "/home/github-runner/.ssh/id_ed25519.pub"
+  default = null
 }
