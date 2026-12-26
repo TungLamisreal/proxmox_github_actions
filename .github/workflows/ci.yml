@@ -1,0 +1,131 @@
+name: "CI - Static checks and unit tests"
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    name: "Unit tests"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - run: python -m pip install -r requirements-dev.txt
+      - run: python -m compileall -q scripts
+      - run: python -m pytest tests monitoring/grafana/journal -v
+
+  terraform:
+    name: "Terraform format and schema"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: terraform
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.9.8"
+      - run: terraform fmt -check -diff -recursive
+      - run: terraform init -backend=false -input=false
+      - run: terraform validate -no-color
+
+  ansible:
+    name: "Ansible syntax"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - run: python -m pip install -r requirements-dev.txt
+      - run: ansible-galaxy collection install -r ansible/requirements.yml
+      - run: bash scripts/check_playbooks.sh
+
+  lint:
+    name: "Workflow and shell lint"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      SHELLCHECK_OPTS: "--severity=warning"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - run: python -m pip install -r requirements-dev.txt
+      - run: actionlint -color
+      - run: git ls-files -z '*.sh' | xargs -0 shellcheck
+
+  patroni-image:
+    name: "Patroni image build (not deployed)"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Patroni + PostgreSQL 15 compatibility image
+        run: |
+          set -euo pipefail
+          docker build --file docker/db-patroni/Dockerfile --tag meowcloud-patroni-ci:pg15 .
+          docker run --rm --entrypoint /bin/sh meowcloud-patroni-ci:pg15 -ec '
+            test "$(id -u)" = "70"
+            /opt/patroni-venv/bin/patroni --version
+            /usr/local/bin/postgres --version | grep -E "PostgreSQL.*15[.]"
+            /usr/local/bin/pg_rewind --version | grep -E "pg_rewind.*15[.]"
+            /opt/patroni-venv/bin/python3 -c "import patroni, psycopg2; print(\"PASS: Patroni and psycopg2 importable\")"
+          '
+      - name: Check the Docker inspect parser against a real container
+        run: |
+          set -euo pipefail
+          name="db07-inspect-ci-${GITHUB_RUN_ID}"
+          docker create --name "$name" --restart=always \
+            -v /tmp:/var/lib/postgresql/data postgres:15-alpine >/dev/null
+          trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
+          python3 - "$name" <<'PY'
+          import subprocess
+          import sys
+          from scripts.db07_patroni_preflight import DOCKER_FMT, parse_container
+          inspection = subprocess.run(
+              ["docker", "inspect", "--format", DOCKER_FMT, sys.argv[1]],
+              text=True, capture_output=True, check=True
+          )
+          data = parse_container(inspection.stdout.strip())
+          assert data["restart_policy"] == "always", data
+          assert data["mounts"].get("/tmp") == "/var/lib/postgresql/data", data
+          assert data["running"] is False, data
+          print("PASS: Docker inspection command and parser match real Docker output")
+          PY
+
+  summary:
+    name: "CI summary"
+    if: always()
+    needs: [unit, terraform, ansible, lint, patroni-image]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Require every check to succeed
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$RESULTS"
+          jq -e 'all(.[]; .result == "success")' <<<"$RESULTS" >/dev/null || {
+            echo "::error::At least one required check did not succeed."
+            exit 1
+          }
