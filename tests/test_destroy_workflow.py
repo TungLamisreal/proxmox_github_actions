@@ -47,7 +47,7 @@ def test_ignored_platform_failure_always_leads_to_a_checked_repair_and_one_retry
 
 def test_high_availability_is_removed_before_the_platform_is_destroyed():
     platform = commands("platform")
-    assert next(i for i, command in enumerate(platform) if "remove-ha" in command) < platform.index(TERRAFORM)
+    assert next(i for i, command in enumerate(platform) if "ha_policy.py --mode remove" in command) < platform.index(TERRAFORM)
 
 
 def test_capacity_is_cleared_only_after_the_cluster_is_clean():

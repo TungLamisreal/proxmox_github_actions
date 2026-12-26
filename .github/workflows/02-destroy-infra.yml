@@ -67,7 +67,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Remove high availability rules
-        run: python3 scripts/pve_cluster_policy.py --mode remove-ha --allow-owned-missing-rule
+        run: python3 scripts/ha_policy.py --mode remove
       - id: destroy
         continue-on-error: true
         uses: ./.github/actions/terraform-apply

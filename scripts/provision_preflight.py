@@ -7,8 +7,8 @@ import subprocess
 from meowcloud.config import FIXED_GROUPS, POOLS, address, elastic_vmids, load_cluster, vmid
 from meowcloud.proxmox import api_get, select_app_template
 from meowcloud.runner import (
-    STATE_DIRECTORY, missing_credentials, missing_files, stop_on, webhook_is_active)
-from meowcloud.state import StateError, read_json
+    STATE_DIRECTORY, missing_credentials, missing_files, stop_on, terraform_machines, webhook_is_active)
+from meowcloud.state import StateError
 
 VAULT_PASSWORD_FILE = Path("/home/github-runner/.vault_pass")
 TAKEOVER_MARKER = "/opt/meowcloud-patroni/takeover.lock"
@@ -48,20 +48,6 @@ def check_templates(cluster, guests, online_nodes):
             yield f"Database template {template} is missing on {node}. Run workflow 00."
 
 
-def read_terraform_machines():
-    machines = {}
-    for name in ("platform.tfstate", "app.tfstate"):
-        path = STATE_DIRECTORY / name
-        if not path.exists():
-            continue
-        for resource in read_json(path).get("resources", []):
-            for instance in resource.get("instances", []):
-                machine = instance["attributes"].get("vm_id")
-                if resource["type"].endswith(("_container", "_vm")) and machine:
-                    machines[int(machine)] = instance.get("status") == "tainted"
-    return machines
-
-
 def baseline_vmids(cluster):
     groups = cluster["groups"]
     return {
@@ -76,7 +62,7 @@ def check_machines(cluster, existing):
     if scaled_out:
         yield f"Machines {scaled_out} exceed the baseline. Run workflow 04 until the pools are back to it."
     try:
-        recorded = read_terraform_machines()
+        recorded = terraform_machines(STATE_DIRECTORY)
     except StateError as error:
         yield str(error)
         return
@@ -108,10 +94,11 @@ def main():
     cluster = load_cluster()
 
     credentials = missing_credentials()
-    problems = [*check_runner(cluster), *credentials]
+    problems = [*check_runner(cluster), *credentials, *missing_credentials(["CLOUDFLARE_TUNNEL_TOKEN"])]
     template = None
     if not credentials:
         online_nodes = [node["node"] for node in api_get("/nodes") if node["status"] == "online"]
+        problems += [f"Proxmox node {node} is offline." for node in cluster["nodes"] if node not in online_nodes]
         guests = api_get("/cluster/resources?type=vm")
         existing = {guest["vmid"] for guest in guests}
         template = select_app_template(cluster, guests, online_nodes, api_get)
