@@ -46,3 +46,7 @@ def test_capacity_is_recorded_only_after_verification():
     job, _ = steps[writers[0]]
     assert job == "verify"
     assert steps[writers[0]][1] == JOBS["verify"]["steps"][-1]["run"]
+
+
+def test_few_machines_are_installed_at_the_same_time():
+    assert JOBS["configure"]["env"]["ANSIBLE_FORKS"] == "2"

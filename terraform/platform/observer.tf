@@ -3,7 +3,7 @@ resource "proxmox_virtual_environment_container" "observer" {
   vm_id         = local.cluster.groups.observer.first_vmid
   unprivileged  = true
   started       = true
-  start_on_boot = true
+  start_on_boot = false
 
   initialization {
     hostname = "observer"

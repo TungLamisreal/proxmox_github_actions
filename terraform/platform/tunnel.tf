@@ -5,7 +5,7 @@ resource "proxmox_virtual_environment_container" "tunnel" {
   vm_id         = local.cluster.groups.tunnel.first_vmid + count.index
   unprivileged  = true
   started       = true
-  start_on_boot = true
+  start_on_boot = false
 
   initialization {
     hostname = "tunnel-${count.index + 1}"

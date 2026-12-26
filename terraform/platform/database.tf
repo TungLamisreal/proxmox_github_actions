@@ -8,7 +8,7 @@ resource "proxmox_virtual_environment_vm" "database" {
 
   vm_id = local.cluster.groups.database.first_vmid + count.index
 
-  on_boot = true
+  on_boot = false
   started = true
 
   lifecycle {

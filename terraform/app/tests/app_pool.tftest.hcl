@@ -116,3 +116,16 @@ run "machine_below_baseline_is_rejected" {
 
   expect_failures = [var.machine_count]
 }
+
+run "no_machine_starts_with_its_node" {
+  command = plan
+
+  module {
+    source = "../modules/app-pool"
+  }
+
+  assert {
+    condition     = !anytrue(proxmox_virtual_environment_container.machine[*].start_on_boot)
+    error_message = "Machines starting together would overload the shared disk"
+  }
+}

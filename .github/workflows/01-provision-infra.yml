@@ -61,7 +61,9 @@ jobs:
     name: "Install services"
     needs: [app]
     runs-on: self-hosted
-    timeout-minutes: 30
+    timeout-minutes: 60
+    env:
+      ANSIBLE_FORKS: "2"
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/ansible-env

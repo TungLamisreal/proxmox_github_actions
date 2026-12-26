@@ -6,7 +6,7 @@
 
 **Kiến trúc:** YAML chỉ điều phối. Logic nằm trong các lệnh Python ở `scripts/`, dùng chung package nhỏ `scripts/meowcloud/`. `config/cluster.json` là nguồn duy nhất của IP, VMID và số máy. Terraform có hai state: `platform` và `app`.
 
-**Công nghệ:** GitHub Actions, Terraform 1.9.8 với `bpg/proxmox` 0.119.0, Ansible core 2.21.5, Python 3, pytest.
+**Công nghệ:** GitHub Actions, Terraform 1.16.6 với `bpg/proxmox` 0.119.0, Ansible core 2.21.5, Python 3, pytest.
 
 **Thiết kế:** [DESIGN.md](DESIGN.md)
 
@@ -76,7 +76,7 @@
 | | 4 | Ansible: môi trường chung và role lõi | Xong (PR 55) |
 | | 5 | Action `terraform-apply` và gate | Xong (PR 56) |
 | | 6 | **Workflow 01, lõi** | Xong (PR 57) |
-| | 7 | **Workflow 02** → lab L1 | Code xong ở local; chờ PR |
+| | 7 | **Workflow 02** → lab L1 | Xong (PR 58) |
 | | 8 | Workflow 01, phần phụ | Chưa làm |
 | Database | 9 | **Workflow 06** → lab L2 | Chưa làm |
 | Ứng dụng | 10 | **Workflow 05** → lab L3 | Chưa làm |
@@ -110,7 +110,7 @@ Từ PR 3 tới khi được viết lại, workflow 03–06 trên `rebuild` chư
 - [x] **Bước 1:** Tạo `requirements-dev.txt`, ghim phiên bản chính xác của `pytest`, `pyyaml`, `jinja2`, `actionlint-py`, `shellcheck-py` và `ansible-core==2.21.5`.
 - [x] **Bước 2:** Tạo `ci.yml` chạy khi `pull_request`, không lọc path, `permissions: contents: read`, mọi job dùng `ubuntu-24.04`.
   - `unit`: `python -m pytest tests monitoring/grafana/journal -v`
-  - `terraform`: `fmt -check`, `init -backend=false`, `validate` với Terraform 1.9.8
+  - `terraform`: `fmt -check`, `init -backend=false`, `validate` với Terraform 1.16.6
   - `ansible`: `--syntax-check` cho mọi playbook. Playbook cần mật khẩu Vault thì chỉ parse YAML và in tên ra log
   - `lint`: `actionlint` và `shellcheck`, chặn từ mức warning trở lên. `shellcheck` đã bao gồm việc kiểm tra cú pháp của `bash -n`
   - `patroni-image`: chuyển nguyên phần build image và kiểm tra Docker inspect từ `06-db-replication-ci.yml`
@@ -349,6 +349,19 @@ def test_inventory_matches_the_previous_renderer(backend, frontend):
 | Có `verify-clean` | `test_capacity_is_cleared_only_after_the_cluster_is_clean` |
 | `tf_parallelism` mặc định 2 | Bỏ cùng input |
 
+### Chuẩn bị cho L1
+
+**Lý do:** khảo sát CT120 và Proxmox ngày 2026-12-27 thấy ba điểm cần sửa trước khi dựng lại.
+
+| Phát hiện | Thay đổi |
+|---|---|
+| Các máy ảo của ba node dùng chung một SSD vật lý; nhiều máy cùng bật sẽ làm nghẽn ổ | `start_on_boot`, `on_boot` = false. Mở lab thì tự bật máy |
+| Ansible cài tối đa 10 máy cùng lúc | Job `configure` của `01` đặt `ANSIBLE_FORKS=2`, thời hạn 60 phút. Không sửa `ansible.cfg`, vì playbook etcd có thể cần nhiều máy chạy cùng lúc |
+| CT120 dùng Terraform 1.16.6, CI dùng 1.9.8 | CI dùng 1.16.6 |
+
+**Đã kiểm tra trên cụm, chỉ đọc:** đủ template, Ceph khỏe, không máy nào bị khóa. Code chọn template của `preflight` chạy đúng với dữ liệu thật.
+**HA cụm cũ:** dịch vụ đang ở trạng thái `ignored` do cố ý đặt. `remove-ha` từ chối trạng thái này, nên phải gỡ tay trước khi chạy `02` từ `main`.
+
 ### PR 8: Workflow 01, phần phụ
 
 **Lý do:** thêm sau khi lõi đã chạy ở L1. Observer phải xong trước autoscale.
@@ -356,7 +369,7 @@ def test_inventory_matches_the_previous_renderer(backend, frontend):
 1. Role `lxc_exporter`, `observer`
 2. Role `tunnel`
 3. Kiểm tra service isolation
-4. Thứ tự khởi động và HA rule bằng `pve_cluster_policy.py`, đọc `platform.tfstate`, dùng key Proxmox
+4. Thứ tự khởi động và HA rule bằng `pve_cluster_policy.py`, đọc `platform.tfstate`, dùng key Proxmox. Chấp nhận trạng thái `ignored`: gỡ được khi xóa, và không tự đổi về `started`
 5. Job security monitoring tùy chọn, phần chạy trên Proxmox dùng key Proxmox
 
 **Test chập chờn cần xử lý:** bước kiểm tra dashboard bằng browser trong `grafana-ci` lúc đỏ lúc xanh. Run 43712605063 (tháng 11) và 51962090446 đỏ; run 51961763357 xanh dù code dashboard không đổi. Log của lần đỏ báo `frontend-05 outside 820px viewport`. Nghi vấn, chưa đo: Grafana xếp chồng các bảng khi vùng nội dung hẹp hơn 768px, và cửa sổ 820px trừ thanh bên thì sát ngưỡng đó. Bước tiếp: in chiều rộng thật và vị trí hai bảng, chụp màn hình khi lỗi, rồi mới sửa.

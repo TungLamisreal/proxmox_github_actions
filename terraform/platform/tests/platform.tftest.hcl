@@ -114,3 +114,17 @@ run "firewall_allows_only_known_addresses" {
     error_message = "Every guest must drop unsolicited input and filter spoofed addresses"
   }
 }
+
+run "no_machine_starts_with_its_node" {
+  command = plan
+
+  assert {
+    condition = !anytrue(concat(
+      [proxmox_virtual_environment_container.observer.start_on_boot],
+      proxmox_virtual_environment_container.tunnel[*].start_on_boot,
+      proxmox_virtual_environment_container.loadbalancer[*].start_on_boot,
+      proxmox_virtual_environment_vm.database[*].on_boot,
+    ))
+    error_message = "Machines starting together would overload the shared disk"
+  }
+}
