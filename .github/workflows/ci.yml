@@ -47,6 +47,54 @@ jobs:
       - run: terraform validate -no-color
       - run: terraform test -no-color
 
+  terraform-apply:
+    name: "Terraform apply action"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      TF_VAR_proxmox_api_url: https://127.0.0.1:1/
+      TF_VAR_proxmox_api_token_secret: 00000000-0000-0000-0000-000000000000
+      TF_VAR_ssh_private_key_path: /tmp/ci-key
+      TF_VAR_ssh_public_key_path: /tmp/ci-key.pub
+      TF_VAR_template_node: node2
+      TF_VAR_template_vmid: "9101"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.9.8"
+          terraform_wrapper: false
+      - name: Prepare an empty state directory and throwaway inputs
+        run: |
+          sudo install -d -o "$USER" /opt/meowcloud-iac/state
+          ssh-keygen -q -t ed25519 -N "" -f /tmp/ci-key
+          echo '{"backend_count": 4, "frontend_count": 3}' > capacity.json
+      - name: Request one machine while the plan creates seven
+        id: rejected
+        continue-on-error: true
+        uses: ./.github/actions/terraform-apply
+        with:
+          root: app
+          policy: scale-out
+          expected-vmids: "154"
+          var-file: capacity.json
+      - name: Apply against an unreachable Proxmox address
+        id: interrupted
+        continue-on-error: true
+        uses: ./.github/actions/terraform-apply
+        with:
+          root: platform
+          policy: no-delete
+      - name: Require both failures to be reported correctly
+        env:
+          REJECTED: ${{ steps.rejected.outcome }} ${{ steps.rejected.outputs.attempted }} ${{ steps.rejected.outputs.applied }}
+          INTERRUPTED: ${{ steps.interrupted.outcome }} ${{ steps.interrupted.outputs.attempted }} ${{ steps.interrupted.outputs.applied }}
+        run: |
+          echo "rejected: $REJECTED"
+          echo "interrupted: $INTERRUPTED"
+          test "$REJECTED" = "failure false false"
+          test "$INTERRUPTED" = "failure true false"
+
   ansible:
     name: "Ansible syntax"
     runs-on: ubuntu-24.04
@@ -121,16 +169,14 @@ jobs:
   summary:
     name: "CI summary"
     if: always()
-    needs: [unit, terraform, ansible, lint, patroni-image]
+    needs: [unit, terraform, terraform-apply, ansible, lint, patroni-image]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
+      - uses: actions/checkout@v4
       - name: Require every check to succeed
         env:
           RESULTS: ${{ toJSON(needs) }}
-        run: |
-          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$RESULTS"
-          jq -e 'all(.[]; .result == "success")' <<<"$RESULTS" >/dev/null || {
-            echo "::error::At least one required check did not succeed."
-            exit 1
-          }
+        run: >-
+          python3 scripts/workflow_summary.py --results "$RESULTS"
+          --required unit terraform terraform-apply ansible lint patroni-image
