@@ -52,11 +52,9 @@ class DBHAUnifiedTests(unittest.TestCase):
 
     def test_backend_and_release_paths_enforce_vip(self):
         bootstrap = (ROOT / "scripts/bootstrap_meowcrud.py").read_text()
-        setup = (ROOT / "ansible/playbooks/03-setup-backend.yml").read_text()
         migration = (ROOT / "ansible/playbooks/09-migrate-crud.yml").read_text()
         self.assertIn("WRITER_VIP = '192.168.150.100'", bootstrap)
         self.assertIn("cfg['db_host'] = WRITER_VIP", bootstrap)
-        self.assertIn("'DB_HOST': meow_crud_config.db_host", setup)
         self.assertIn("meow_db_config.db_host == '192.168.150.100'", migration)
         for path in [
             ".github/workflows/05-app-deploy.yml",

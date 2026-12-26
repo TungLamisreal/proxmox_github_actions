@@ -296,7 +296,7 @@ jobs:
 
           if [ "$INITIAL_APP_RELEASE" = "baseline" ]; then
             # Explicit override: stale app-release.json must NOT resurrect v2 after destroy.
-            ansible-playbook playbooks/03-setup-backend.yml -e meow_backend_image=meow-backend:latest
+            ansible-playbook playbooks/03-setup-backend.yml -e backend_image=meow-backend:latest
           else
             ansible-playbook playbooks/03-setup-backend.yml
           fi
@@ -311,7 +311,7 @@ jobs:
           export LC_ALL="C.UTF-8"
 
           if [ "$INITIAL_APP_RELEASE" = "baseline" ]; then
-            ansible-playbook playbooks/04-setup-frontend.yml -e meow_frontend_image=nginx:alpine
+            ansible-playbook playbooks/04-setup-frontend.yml -e frontend_image=nginx:alpine
           else
             ansible-playbook playbooks/04-setup-frontend.yml
           fi

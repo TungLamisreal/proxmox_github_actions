@@ -72,8 +72,8 @@
 | Nền | 0 | Thiết kế và kế hoạch | Xong |
 | | 1 | CI chạy mọi kiểm tra | Xong (PR 52) |
 | | 2 | `cluster.json` và package Python dùng chung | Xong (PR 53) |
-| Dựng và xóa | 3 | Terraform: hai state, module `app-pool` | Code xong ở local; chờ PR |
-| | 4 | Ansible: môi trường chung và role lõi | Chưa làm |
+| Dựng và xóa | 3 | Terraform: hai state, module `app-pool` | Xong (PR 54) |
+| | 4 | Ansible: môi trường chung và role lõi | Code xong ở local; chờ PR |
 | | 5 | Action `terraform-apply` và gate | Chưa làm |
 | | 6 | **Workflow 01, lõi** | Chưa làm |
 | | 7 | **Workflow 02** → lab L1 | Chưa làm |
@@ -248,6 +248,20 @@ def test_inventory_matches_the_previous_renderer(backend, frontend):
 **Tạo ra:** action đặt `HOME`, `ANSIBLE_CONFIG`, `LANG`, `LC_ALL` qua `GITHUB_ENV` và venv qua `GITHUB_PATH`. `deploy/platform.yml` chạy `database`; `deploy/app.yml` chạy `backend`, `frontend`, rồi `loadbalancer`.
 **Giữ nguyên:** nội dung task. Đây là chuyển chỗ, chưa sửa hành vi.
 **Test:** `--syntax-check` mọi playbook; danh sách task trước và sau khi chuyển phải giống nhau (`--list-tasks`); template Nginx render đúng với 3 và 5 máy.
+
+**Ghi chú khi làm**
+- So từng task của bốn playbook cũ với role mới (sau khi đổi tên biến và bỏ comment): 45 task và handler giống hệt. Cấu hình Keepalived và Nginx của frontend chuyển từ nội dung nhúng sang file template.
+- File Nginx sinh ra mất các dòng comment, nên lần chạy đầu trên máy cũ sẽ reload Nginx một lần. Cấu hình không đổi.
+- Biến của role bắt đầu bằng tên role. Biến truyền bằng `-e` đổi tên: `backend_image`, `frontend_image`, `backend_version`, `frontend_version`, `rolling_batch_size`. Các workflow `01`, `05`, `06` đã sửa theo, vì Ansible bỏ qua im lặng tên biến sai.
+- **Đổi hành vi nhỏ:** `05` dùng `ansible.cfg` trong checkout thay cho bản sao ở `/opt/meowcloud-iac`. Bản sao đó sẽ không thấy role mới.
+- Hiện chỉ `05` dùng action `ansible-env`. `01`–`04` dùng khi được viết lại; `06` ở PR 9.
+- Đoạn đăng nhập GHCR và pull image còn lặp ở role `backend` và `frontend`. Xem lại ở PR 10.
+
+| Assertion cũ | Test mới |
+|---|---|
+| Playbook 05 có `takeover.lock` trước bước chạy PostgreSQL | `test_database_role_checks_patroni_ownership_before_any_change` |
+| Playbook 05 chờ `SELECT 1`, 45 lần | `test_database_role_finishes_with_a_real_query` |
+| Playbook 03 lấy `DB_HOST` từ cấu hình | `test_backend_container_receives_database_settings_only_after_bootstrap` |
 
 ### PR 5: Action `terraform-apply` và gate
 

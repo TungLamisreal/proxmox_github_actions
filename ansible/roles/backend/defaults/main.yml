@@ -1,0 +1,5 @@
+backend_release: "{{ (lookup('ansible.builtin.file', '/opt/meowcloud-iac/state/app-release.json', errors='ignore') | default('{}', true)) | from_json }}"
+backend_image: "{{ backend_release.backend_image | default('meow-backend:latest') }}"
+backend_image_is_remote: "{{ backend_image.startswith('ghcr.io/') }}"
+backend_version: "{{ backend_release.version | default('') }}"
+backend_crud_config: "{{ (lookup('ansible.builtin.file', '/opt/meowcloud-iac/state/meowcrud.json', errors='ignore') | default('{}', true)) | from_json }}"

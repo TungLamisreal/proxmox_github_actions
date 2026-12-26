@@ -345,7 +345,7 @@ jobs:
         run: |
           set -euo pipefail
           export PATH="/home/github-runner/.venvs/ansible-2.21/bin:$PATH"
-          /home/github-runner/.venvs/ansible-2.21/bin/ansible-playbook -i "$INVENTORY" ansible/playbooks/03-setup-backend.yml -e meow_rolling_batch_size=1
+          /home/github-runner/.venvs/ansible-2.21/bin/ansible-playbook -i "$INVENTORY" ansible/playbooks/03-setup-backend.yml -e rolling_batch_size=1
 
   final-smoke:
     name: "16 • Check every Backend VIP mapping and optional SQL smoke"

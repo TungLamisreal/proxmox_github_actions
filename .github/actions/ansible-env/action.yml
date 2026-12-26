@@ -1,0 +1,17 @@
+name: Ansible environment
+description: Select the pinned Ansible installation and the configuration from this checkout
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        set -euo pipefail
+        venv=/home/github-runner/.venvs/ansible-2.21/bin
+        test -x "$venv/ansible-playbook"
+        {
+          echo "HOME=/home/github-runner"
+          echo "ANSIBLE_CONFIG=$GITHUB_WORKSPACE/ansible/ansible.cfg"
+          echo "LANG=C.UTF-8"
+          echo "LC_ALL=C.UTF-8"
+        } >> "$GITHUB_ENV"
+        echo "$venv" >> "$GITHUB_PATH"

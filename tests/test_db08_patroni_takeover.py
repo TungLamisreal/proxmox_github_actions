@@ -14,12 +14,6 @@ def source(path):
 
 
 class DB08TakeoverContracts(unittest.TestCase):
-    def test_day0_refuses_to_resurrect_legacy_db_after_ownership_transfer(self):
-        p = source("ansible/playbooks/05-setup-database.yml")
-        self.assertIn("takeover.lock", p)
-        self.assertLess(p.index("takeover.lock"), p.index("Run PostgreSQL Docker Container"))
-        self.assertIn("not db07_takeover_marker.stat.exists", p)
-
     def test_takeover_has_no_competing_postgresql_and_orders_db01_first(self):
         core = source("ansible/tasks/db07-activate-one.yml")
         pb = source("ansible/playbooks/19-takeover-patroni-lab.yml")
