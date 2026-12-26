@@ -241,6 +241,7 @@ def test_inventory_matches_the_previous_renderer(backend, frontend):
 4. Thứ tự khởi động và HA rule bằng `pve_cluster_policy.py`, đọc `platform.tfstate`, dùng key Proxmox
 5. Job security monitoring tùy chọn, phần chạy trên Proxmox dùng key Proxmox
 
+**Test chập chờn cần xử lý:** bước kiểm tra dashboard bằng browser trong `grafana-ci` lúc đỏ lúc xanh. Run 43712605063 (tháng 11) và 51962090446 đỏ; run 51961763357 xanh dù code dashboard không đổi. Đọc log để tìm nguyên nhân, không chỉ tăng timeout.
 **Test:** lỗi security monitoring không làm đỏ phần bắt buộc nhưng hiện cảnh báo; HA rule được đọc lại sau khi áp dụng.
 
 ### PR 9: Workflow 06
