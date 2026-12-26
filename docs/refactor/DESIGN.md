@@ -174,8 +174,8 @@ README.md
 ## 5. Sơ đồ job
 
 ```
-01: preflight → platform → app → configure → verify → summary
-                                                └→ phần phụ thêm ở PR 8
+01: preflight → platform → app → configure → verify → high-availability → summary
+                                               └→ security-monitoring (tùy chọn)
 02: guard → app → platform → verify → summary
 06: giữ 19 job hiện có
 05: validate → build → migrate → deploy → verify → publish → summary
@@ -209,8 +209,8 @@ Sau 01, `/` là trang mặc định của Nginx. Giao diện MeowCloud chỉ có
 |---|---|---|---|---|---|
 | 01 platform, app | VM, LXC, firewall | Apply dở dang | `attempted` và không `applied` | Fail-closed, giữ state, in tài nguyên đã đổi | Thủ công |
 | 01 configure | Cấu hình guest | SSH hoặc dịch vụ chưa sẵn sàng | Ansible recap | Chờ SSH và healthcheck có giới hạn; hết hạn thì dừng, chạy lại workflow được | Tự động, rồi thủ công |
-| 01 ha-policy | HA rule của PVE | API lỗi | Đọc lại policy | Fail-closed | Thủ công |
-| 01 security-monitoring | Loki/Alloy, log của PVE | Playbook lỗi | Ansible recap | Fail-closed; job tùy chọn, hiện cảnh báo | Thủ công |
+| 01 high-availability | HA rule của PVE | API lỗi | Đọc lại policy | Fail-closed | Thủ công |
+| 01 security-monitoring | Loki, Alloy, dashboard | Playbook lỗi | Ansible recap | Fail-closed; job tùy chọn, hiện cảnh báo | Thủ công |
 | 02 app | Backend, frontend | Xóa dở dang | `attempted` và không `applied` | Fail-closed, không đụng `platform`; chạy lại được | Thủ công |
 | 02 platform | HA, DB, LB, observer, tunnel | Ổ RBD đã mất nhưng DB còn tham chiếu | Script đối chiếu state, máy thật và danh sách RBD | Gỡ tham chiếu, retry đúng một lần; lỗi khác thì dừng | Tự động |
 | 06 takeover | PGDATA, etcd, Patroni | Mọi lỗi | Gate hiện có | Fail-closed, chẩn đoán | Thủ công |

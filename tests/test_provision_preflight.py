@@ -32,7 +32,7 @@ def lab(tmp_path, monkeypatch):
     monkeypatch.setattr(preflight, "STATE_DIRECTORY", state)
     monkeypatch.setattr(preflight, "webhook_is_active", lambda: False)
     monkeypatch.setattr(preflight, "patroni_marker", lambda *_: "absent")
-    for name in CREDENTIALS:
+    for name in (*CREDENTIALS, "CLOUDFLARE_TUNNEL_TOKEN"):
         monkeypatch.setenv(name, "test")
 
     templates = cluster["templates"]
@@ -130,10 +130,10 @@ def test_unusable_app_template_is_refused(lab, capsys, field, value):
     assert "9100" in lab.problems(capsys)
 
 
-def test_next_app_template_is_used_when_the_first_node_is_offline(lab):
+def test_next_app_template_is_used_when_the_first_one_is_unusable(lab):
     lab.guests.append(guest(9101, node="node3", template=1))
-    lab.api["/nodes"][1]["status"] = "offline"
-    lab.api["/nodes/node3/lxc/9101/config"] = lab.api["/nodes/node2/lxc/9100/config"]
+    lab.api["/nodes/node3/lxc/9101/config"] = dict(lab.api["/nodes/node2/lxc/9100/config"])
+    lab.api["/nodes/node2/lxc/9100/config"]["description"] = "unfinished"
     assert lab.run() == ["template_vmid=9101", "template_node=node3"]
 
 
@@ -183,6 +183,18 @@ def test_marker_is_unknown_unless_ssh_answers_clearly(monkeypatch, code, output,
     result = preflight.subprocess.CompletedProcess([], code, output, "")
     monkeypatch.setattr(preflight.subprocess, "run", lambda *_, **__: result)
     assert preflight.patroni_marker("192.168.150.71", "key") == expected
+
+
+@pytest.mark.parametrize("position", [0, 1, 2])
+def test_every_node_must_be_online(lab, capsys, position):
+    lab.api["/nodes"][position]["status"] = "offline"
+    lab.api["/nodes/node2/storage/shared-fs/content?content=vztmpl"] = lab.api["/nodes/node1/storage/shared-fs/content?content=vztmpl"]
+    assert f"node{position + 1} is offline" in lab.problems(capsys)
+
+
+def test_missing_tunnel_token_stops_before_machines_are_created(lab, monkeypatch, capsys):
+    monkeypatch.delenv("CLOUDFLARE_TUNNEL_TOKEN")
+    assert "CLOUDFLARE_TUNNEL_TOKEN is not set" in lab.problems(capsys)
 
 
 def test_every_problem_is_listed_at_once(lab, monkeypatch, capsys):

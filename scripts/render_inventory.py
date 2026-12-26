@@ -2,13 +2,12 @@
 import argparse
 from pathlib import Path
 
-from meowcloud.config import POOLS, load_cluster
+from meowcloud.config import POOLS, baseline_capacity, load_cluster
 from meowcloud.inventory import render
 from meowcloud.state import StateError, read_json
 
 
-def read_capacity(path, cluster):
-    capacity = read_json(path)
+def checked_counts(capacity, path, cluster):
     counts = {}
     for pool in POOLS:
         count = capacity.get(f"{pool}_count")
@@ -20,13 +19,16 @@ def read_capacity(path, cluster):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Write the Ansible inventory for the recorded capacity")
-    parser.add_argument("--capacity", type=Path, required=True)
+    parser = argparse.ArgumentParser(description="Write the Ansible inventory for the baseline or the recorded capacity")
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--baseline", action="store_true")
+    source.add_argument("--capacity", type=Path)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     cluster = load_cluster()
     try:
-        counts = read_capacity(args.capacity, cluster)
+        capacity = baseline_capacity(cluster) if args.baseline else read_json(args.capacity)
+        counts = checked_counts(capacity, args.capacity, cluster)
     except StateError as error:
         raise SystemExit(f"ERROR: {error}") from None
     args.output.write_text(render(cluster, counts["backend"], counts["frontend"]), encoding="utf-8")

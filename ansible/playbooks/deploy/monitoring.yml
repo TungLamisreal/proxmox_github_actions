@@ -1,0 +1,14 @@
+---
+- name: Install the CPU exporter on the elastic pools
+  hosts: backends:frontends
+  become: true
+  gather_facts: false
+  roles:
+    - lxc_exporter
+
+- name: Configure the observer
+  hosts: monitoring
+  become: true
+  gather_facts: false
+  roles:
+    - observer

@@ -9,7 +9,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 
-SOURCE = Path(__file__).resolve().parents[1] / "ansible/files/lxc_cpu_exporter.py"
+SOURCE = Path(__file__).resolve().parents[1] / "ansible/roles/lxc_exporter/files/lxc_cpu_exporter.py"
 spec = importlib.util.spec_from_file_location("lxc_cpu_exporter", SOURCE)
 exporter = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(exporter)

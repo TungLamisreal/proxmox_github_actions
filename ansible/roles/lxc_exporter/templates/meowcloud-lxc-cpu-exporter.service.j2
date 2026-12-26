@@ -1,0 +1,15 @@
+[Unit]
+Description=MeowCloud LXC cgroup v2 CPU exporter
+After=network.target
+
+[Service]
+Type=simple
+User=nobody
+Group=nogroup
+ExecStart=/usr/bin/python3 /usr/local/bin/meowcloud-lxc-cpu-exporter.py --capacity-cores {{ lxc_exporter_cores }} --port {{ lxc_exporter_port }}
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
