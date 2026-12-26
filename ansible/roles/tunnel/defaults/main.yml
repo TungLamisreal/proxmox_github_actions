@@ -1,0 +1,2 @@
+tunnel_token: "{{ lookup('ansible.builtin.env', 'CLOUDFLARE_TUNNEL_TOKEN') }}"
+tunnel_metrics_address: 127.0.0.1:20241

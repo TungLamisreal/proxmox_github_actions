@@ -4,7 +4,7 @@
 # Chạy tự động ở cuối Luồng 01 để cấu hình toàn bộ cụm ngay sau khi Terraform tạo xong
 # ==============================================================================
 
-- import_playbook: 01-setup-tunnels.yml
+- import_playbook: deploy/tunnel.yml
 - import_playbook: 02-setup-lb.yml
 - import_playbook: 05-setup-database.yml
 - import_playbook: 03-setup-backend.yml

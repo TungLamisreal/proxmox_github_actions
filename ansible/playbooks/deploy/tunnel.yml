@@ -1,0 +1,7 @@
+---
+- name: Configure the Cloudflare tunnels
+  hosts: tunnels
+  become: true
+  gather_facts: false
+  roles:
+    - tunnel

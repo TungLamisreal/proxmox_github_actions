@@ -82,6 +82,35 @@ def test_backend_container_receives_database_settings_only_after_bootstrap(initi
                        "DB_PASSWORD": "test", "DEMO_TOKEN": "test"} if initialized else {})
 
 
+def tunnel_tasks():
+    return load(ROLES / "tunnel/tasks/main.yml")
+
+
+@pytest.mark.parametrize("route, accepted", [
+    ("1.1.1.1 via 192.168.150.1 dev eth0 src 192.168.150.51 uid 0", True),
+    ("1.1.1.1 via 192.168.150.254 dev eth0 src 192.168.150.51 uid 0", False),
+    ("1.1.1.1 via 192.168.150.10 dev eth0 src 192.168.150.51 uid 0", False),
+])
+def test_tunnel_stops_when_traffic_leaves_through_another_gateway(route, accepted):
+    task = next(task for task in tunnel_tasks() if task.get("register") == "tunnel_route")
+    failed = Environment(undefined=StrictUndefined).compile_expression(task["failed_when"])
+    assert failed(tunnel_route={"rc": 0, "stdout": route}, network_gateway=load_cluster()["network"]["gateway"]) is not accepted
+
+
+def test_tunnel_token_stays_out_of_logs_and_of_the_service_file():
+    readers = [task for task in tunnel_tasks() if "tunnel_token" in str(task)]
+    assert len(readers) == 2 and all(task["no_log"] is True for task in readers)
+    assert next(task for task in readers if "ansible.builtin.copy" in task)["ansible.builtin.copy"]["mode"] == "0600"
+    service = (ROLES / "tunnel/templates/cloudflared.service.j2").read_text(encoding="utf-8")
+    assert "EnvironmentFile=/etc/cloudflared/token.env" in service and "tunnel_token" not in service
+
+
+def test_tunnel_finishes_only_when_cloudflare_accepts_the_connection():
+    last = tunnel_tasks()[-1]
+    assert last["ansible.builtin.uri"]["url"].endswith("/ready")
+    assert last["until"] == "tunnel_ready.status == 200" and last["retries"] >= 10
+
+
 def test_role_variables_start_with_the_role_name():
     for role in ROLES.iterdir():
         defaults = role / "defaults/main.yml"
