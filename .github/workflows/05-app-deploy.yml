@@ -57,7 +57,7 @@ jobs:
           # Nginx can briefly reset connections during its first start.
           # Wait on actual HTML readiness, not merely Docker container state.
           frontend_ready=false
-          for i in $(seq 1 30); do
+          for _ in $(seq 1 30); do
             html="$(curl -fsS --max-time 3 http://127.0.0.1:18086/ 2>/dev/null || true)"
             if [[ "$html" == *"MeowCloud Elastic Infrastructure"* ]]; then
               frontend_ready=true
@@ -110,7 +110,7 @@ jobs:
           docker run -d --rm --name meow-fe-ci-v1 -p 127.0.0.1:18086:80 meow-frontend:ci-v1
           trap 'docker rm -f meow-fe-ci-v1 >/dev/null 2>&1 || true' EXIT
           ok=false
-          for i in $(seq 1 30); do
+          for _ in $(seq 1 30); do
             if curl -fsS --max-time 3 http://127.0.0.1:18086/version.json 2>/dev/null |
               jq -e --arg sha "$GITHUB_SHA" '.version == $sha and .app_edition == "crud-v1"' >/dev/null 2>&1; then
               ok=true; break
@@ -196,7 +196,7 @@ jobs:
           docker run -d --rm --name meow-be-ci -p 127.0.0.1:18085:5000 "$BACKEND_IMAGE"
           docker run -d --rm --name meow-fe-ci -p 127.0.0.1:18086:80 "$FRONTEND_IMAGE"
           trap 'docker rm -f meow-be-ci meow-fe-ci >/dev/null 2>&1 || true' EXIT
-          for i in $(seq 1 20); do
+          for _ in $(seq 1 20); do
             curl --fail --silent http://127.0.0.1:18085/health >/dev/null && break
             sleep 1
           done
@@ -204,7 +204,7 @@ jobs:
           curl -fsS http://127.0.0.1:18085/version |
             jq -e --arg sha "$GITHUB_SHA" '.version == $sha'
           frontend_ready=false
-          for i in $(seq 1 30); do
+          for _ in $(seq 1 30); do
             html="$(curl -fsS --max-time 3 http://127.0.0.1:18086/ 2>/dev/null || true)"
             if [[ "$html" == *"MeowCloud Elastic Infrastructure"* ]]; then frontend_ready=true; break; fi
             sleep 1

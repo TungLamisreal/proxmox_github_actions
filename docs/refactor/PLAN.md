@@ -12,7 +12,8 @@
 
 ## Ràng buộc chung
 
-- Ngôn ngữ: code, comment, log, message của workflow, test, commit message và `README.md` dùng tiếng Anh. `DESIGN.md`, `PLAN.md` và tài liệu nội bộ dùng tiếng Việt. Comment, log tiếng Việt cũ được đổi khi viết lại file đó.
+- Không viết comment giải thích trong code, để người hoặc agent sau không bám theo comment sai. Lý do ghi ở PLAN.md, DESIGN.md và commit message; ý nghĩa thể hiện qua tên hàm, tên biến và test. Chỉ giữ dòng tool cần đọc, như shebang và `# shellcheck disable=...`. Comment cũ được bỏ khi viết lại file đó.
+- Ngôn ngữ: code, log, message của workflow, test, commit message và `README.md` dùng tiếng Anh. `DESIGN.md`, `PLAN.md` và tài liệu nội bộ dùng tiếng Việt. Log tiếng Việt cũ được đổi khi viết lại file đó.
 - Không trigger workflow, không chạy `terraform apply/destroy`, không SSH hay gọi API vào cụm khi chưa được duyệt đúng lệnh đó.
 - Không push hay merge vào `main`. Mỗi PR một mục đích, nhắm vào `rebuild`.
 - Workflow được viết lại phải khai báo `permissions` tối thiểu, đọc cả token ID lẫn token secret của Proxmox từ GitHub secret, và truyền secret qua `env` thay vì chèn thẳng vào shell.
@@ -40,8 +41,8 @@
 
 | Chặng | PR | Mục đích | Trạng thái |
 |---|---|---|---|
-| Nền | 0 | Thiết kế và kế hoạch | Chờ duyệt |
-| | 1 | CI chạy mọi kiểm tra | Chưa làm |
+| Nền | 0 | Thiết kế và kế hoạch | Xong |
+| | 1 | CI chạy mọi kiểm tra | PR 52, chờ CI xanh và merge |
 | | 2 | `cluster.json` và package Python dùng chung | Chưa làm |
 | Dựng và xóa | 3 | Terraform: hai state, module `app-pool` | Chưa làm |
 | | 4 | Ansible: môi trường chung và role lõi | Chưa làm |
@@ -72,26 +73,31 @@ Từ PR 3 tới khi được viết lại, workflow 03–06 trên `rebuild` chư
 **Lý do:** test đang được liệt kê tay ở nhiều workflow, nên 5 file test không bao giờ chạy và file mới dễ bị quên.
 
 **File**
-- Tạo: `.github/workflows/ci.yml`, `requirements-dev.txt`
+- Tạo: `.github/workflows/ci.yml`, `requirements-dev.txt`, `ansible/requirements.yml`, `scripts/check_playbooks.sh`
 - Xóa: `.github/workflows/00-validate-iac-pr.yml`, `.github/workflows/06-db-replication-ci.yml`
 - Sửa: chỗ nào còn nhắc tới hai workflow đã xóa
 
 **Tạo ra:** các job `unit`, `terraform`, `ansible`, `lint`, `patroni-image`, `summary`.
 
-- [ ] **Bước 1:** Tạo `requirements-dev.txt`, ghim phiên bản chính xác của `pytest`, `pyyaml` và `ansible-core==2.21.5`.
-- [ ] **Bước 2:** Tạo `ci.yml` chạy khi `pull_request`, không lọc path, `permissions: contents: read`, mọi job dùng `ubuntu-24.04`.
+- [x] **Bước 1:** Tạo `requirements-dev.txt`, ghim phiên bản chính xác của `pytest`, `pyyaml`, `jinja2`, `actionlint-py`, `shellcheck-py` và `ansible-core==2.21.5`.
+- [x] **Bước 2:** Tạo `ci.yml` chạy khi `pull_request`, không lọc path, `permissions: contents: read`, mọi job dùng `ubuntu-24.04`.
   - `unit`: `python -m pytest tests monitoring/grafana/journal -v`
   - `terraform`: `fmt -check`, `init -backend=false`, `validate` với Terraform 1.9.8
   - `ansible`: `--syntax-check` cho mọi playbook. Playbook cần mật khẩu Vault thì chỉ parse YAML và in tên ra log
-  - `lint`: `actionlint`, `shellcheck`, `bash -n`
+  - `lint`: `actionlint` và `shellcheck`, chặn từ mức warning trở lên. `shellcheck` đã bao gồm việc kiểm tra cú pháp của `bash -n`
   - `patroni-image`: chuyển nguyên phần build image và kiểm tra Docker inspect từ `06-db-replication-ci.yml`
   - `summary`: `if: always()`, đỏ nếu có job nào ở trên không thành công
-- [ ] **Bước 3:** Chạy `git grep -n -e 00-validate-iac-pr -e 06-db-replication-ci`, sửa từng chỗ rồi xóa hai file cũ.
-- [ ] **Bước 4:** So `pytest --collect-only -q` với các hàm test trong source. Phải thấy đủ 5 file bị sót.
-- [ ] **Bước 5:** Khi được duyệt thì push và mở PR. Liệt kê lỗi lint có sẵn trong PR; chỉ bỏ qua một lỗi khi có lý do ghi ngay tại chỗ.
-- [ ] **Bước 6:** Chứng minh gate có tác dụng: push tạm một test sai, xác nhận `summary` đỏ, rồi gỡ đi.
+- [x] **Bước 3:** Chạy `git grep -n -e 00-validate-iac-pr -e 06-db-replication-ci`, sửa từng chỗ rồi xóa hai file cũ.
+- [x] **Bước 4:** So `pytest --collect-only -q` với các hàm test trong source. Phải thấy đủ 5 file bị sót. Kết quả: 167/167 hàm, 24/24 file.
+- [x] **Bước 5:** Khi được duyệt thì push và mở PR. Liệt kê lỗi lint có sẵn trong PR; chỉ bỏ qua một lỗi khi có lý do ghi ngay tại chỗ.
+- [x] **Bước 6:** Chứng minh gate có tác dụng. Không cần tạo lỗi giả: ở run 51961763425, `lint` lỗi thật và `summary` đỏ theo, trong khi 4 job còn lại xanh.
 
-**Xong khi:** CI xanh trên Linux, đủ file test được thu thập, và lỗi cố ý đã làm `summary` đỏ.
+**Ghi chú khi làm**
+- Trên Windows: 200 pass, 32 fail. 27 lỗi do Python gọi `bash` của WSL đang hỏng, 5 lỗi do quyền file kiểu Linux. Trên Linux, job `unit` xanh ngay lần chạy đầu.
+- Phiên bản collection trong `ansible/requirements.yml` là bản mới nhất ngày 2026-12-26, chỉ dùng cho CI. So với bản trên CT120 ở L1.
+- `shell: bash` trên GitHub bật sẵn `pipefail`, nên `lệnh | grep -q` có thể báo lỗi dù kết quả đúng. Dùng `grep ... >/dev/null`.
+
+**Xong khi:** CI xanh trên Linux, đủ file test được thu thập, và một job lỗi đã làm `summary` đỏ.
 
 ---
 
@@ -214,6 +220,7 @@ def test_inventory_matches_the_previous_renderer(backend, frontend):
 **Sau `verify`:** ghi capacity và release baseline.
 **Tách SSH key:** thêm `pve_ssh_key_path` và `guest_ssh_key_path` vào `cluster.json`; `provision_preflight.py` dùng key Proxmox và dừng nếu key chưa có. Key cũ vẫn còn trên Proxmox cho các workflow chưa viết lại.
 **Chưa có trong bản này:** observer, tunnel, thứ tự khởi động, HA rule, security monitoring. Máy observer và tunnel vẫn được tạo, chỉ chưa cài.
+**Sửa bug:** `01:361` kiểm tra định danh nhưng `$(hostname)` chạy trên runner, nên mọi máy đều in tên CT120.
 **Test:** thiếu từng loại template, webhook đang bật, có marker Patroni, DB có nhưng không SSH được, job bắt buộc bị skip.
 **Xong khi:** chạy trên lab, `/`, `/lb-status`, `/api/health` qua VIP trả lời đúng; chạy lại lần hai thì plan không có thay đổi.
 
@@ -234,6 +241,7 @@ def test_inventory_matches_the_previous_renderer(backend, frontend):
 4. Thứ tự khởi động và HA rule bằng `pve_cluster_policy.py`, đọc `platform.tfstate`, dùng key Proxmox
 5. Job security monitoring tùy chọn, phần chạy trên Proxmox dùng key Proxmox
 
+**Test chập chờn cần xử lý:** bước kiểm tra dashboard bằng browser trong `grafana-ci` lúc đỏ lúc xanh. Run 43712605063 (tháng 11) và 51962090446 đỏ; run 51961763357 xanh dù code dashboard không đổi. Đọc log để tìm nguyên nhân, không chỉ tăng timeout.
 **Test:** lỗi security monitoring không làm đỏ phần bắt buộc nhưng hiện cảnh báo; HA rule được đọc lại sau khi áp dụng.
 
 ### PR 9: Workflow 06
@@ -321,7 +329,7 @@ Chủ repo bật cụm khi được báo, và tự chạy hoặc duyệt từng 
 **Chuẩn bị L1, làm một lần**
 1. Dừng `meowcloud-webhook.service`.
 2. Kiểm tra template 9100–9102 và 9001–9003 còn trên cụm. Nếu thiếu, chạy 00 từ `main`.
-3. Tìm file sửa tay trong `/opt/meowcloud-iac`; ghi lại phiên bản Terraform trên CT120.
+3. Tìm file sửa tay trong `/opt/meowcloud-iac`; ghi lại phiên bản Terraform và Ansible collection trên CT120.
 4. Backup DB nếu còn muốn giữ dữ liệu.
 5. Tạo `id_ed25519_pve` trên CT120, thêm public key vào Proxmox kèm `from="192.168.150.20"`, thử đăng nhập. Chủ repo tự làm; không gửi private key qua chat. Xem trước file `authorized_keys` có dùng chung giữa các node không.
 6. Chạy 02 **từ `main`** để xóa lab cũ bằng code khớp state cũ. Giữ lại `terraform.tfstate` cũ sau khi đã trống.

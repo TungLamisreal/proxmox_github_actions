@@ -90,7 +90,7 @@ jobs:
           esac
           echo "=== [1] Kiểm tra thư mục Terraform State & Khóa SSH ==="
           sudo mkdir -p /opt/meowcloud-iac/state
-          sudo chown -R $(whoami):$(whoami) /opt/meowcloud-iac
+          sudo chown -R "$(whoami):$(whoami)" /opt/meowcloud-iac
 
           # Keep ONE canonical runner identity for Terraform, Ansible, PVE SSH
           # and bootstrap_meowcrud.py. Do not depend on the shell's HOME.
@@ -357,13 +357,14 @@ jobs:
         working-directory: ./ansible
         run: |
           echo "=== [1] Kiểm tra định danh độc lập (machine-id & IP) trên toàn bộ các máy ==="
+          # shellcheck disable=SC1083
           ansible all -m shell -a "echo -n 'Host: $(hostname) | IP: $(hostname -I | awk \"{print \$1}\") | Machine-ID: ' && cat /etc/machine-id"
 
           echo "=== [1b] Verify MeowCloud Frontend content instead of Nginx default page ==="
           if [ "$INITIAL_APP_RELEASE" = "baseline" ]; then
-            curl -fsS http://192.168.150.100/ | grep -q 'Welcome to nginx!'
+            curl -fsS http://192.168.150.100/ | grep 'Welcome to nginx!' >/dev/null
           else
-            curl -fsS http://192.168.150.100/ | grep -q 'MeowCloud Elastic Infrastructure'
+            curl -fsS http://192.168.150.100/ | grep 'MeowCloud Elastic Infrastructure' >/dev/null
           fi
 
           echo "=== [2] Kiểm tra phản hồi từ Keepalived VIP (192.168.150.100) ==="

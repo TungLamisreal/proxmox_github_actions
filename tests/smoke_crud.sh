@@ -20,7 +20,7 @@ docker run -d --rm --network "$NETWORK" --name meow-pg-crud-ci \
 # Use a non-superuser database OWNER just like the live meowcrud role.
 # DB initdb has a temporary server; retry these idempotent operations until stable.
 ROLE_READY=false
-for i in $(seq 1 45); do
+for _ in $(seq 1 45); do
   if docker exec -i meow-pg-crud-ci psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres >/dev/null 2>&1 <<'SQL'
 DO $meow$
 BEGIN
@@ -42,7 +42,7 @@ fi
 # PostgreSQL initdb briefly starts and stops a temporary server. Wait for an
 # actual connection before applying the versioned Alembic migration.
 SCHEMA_READY=false
-for i in $(seq 1 45); do
+for _ in $(seq 1 45); do
   if docker exec meow-pg-crud-ci psql -X -v ON_ERROR_STOP=1 -U postgres -d meowcloud_demo -c 'SELECT 1;' >/dev/null 2>&1; then
     # Alembic schema upgrades are transactional on PostgreSQL and can be retried.
     if docker run --rm --network "$NETWORK" \
@@ -66,7 +66,7 @@ docker run --rm --network "$NETWORK" \
   -e DB_USER=meowcrud -e DB_PASSWORD="$PW" \
   "$BE_IMAGE" alembic -c /app/alembic.ini upgrade head
 docker exec meow-pg-crud-ci psql -X -U postgres -d meowcloud_demo -At \
-  -c 'SELECT version_num FROM alembic_version' | grep -qx '0001_initial_crud'
+  -c 'SELECT version_num FROM alembic_version' | grep -x '0001_initial_crud' >/dev/null
 # Same CLI that Ansible migration job uses to verify the current head.
 docker run --rm --network "$NETWORK" \
   -e DB_HOST=meow-pg-crud-ci -e DB_PORT=5432 -e DB_NAME=meowcloud_demo \
@@ -81,7 +81,7 @@ docker run -d --rm --network "$NETWORK" --name meow-be-crud-ci \
   -e DEMO_TOKEN="$TOKEN" "$BE_IMAGE" >/dev/null
 
 API=http://127.0.0.1:18095
-for i in $(seq 1 45); do
+for _ in $(seq 1 45); do
   curl -fsS "$API/db-health" >/dev/null 2>&1 && break
   sleep 1
 done

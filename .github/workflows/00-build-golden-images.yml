@@ -190,7 +190,7 @@ jobs:
             fi
 
             task_state=""
-            for attempt in $(seq 1 180); do
+            for _ in $(seq 1 180); do
               task_json="$($SSH_CMD "pvesh get /nodes/${source_node}/tasks/${upid}/status --output-format json" 2>/dev/null || true)"
               task_state="$(printf '%s\n' "$task_json" | jq -r '.status // empty' 2>/dev/null || true)"
 
