@@ -42,7 +42,7 @@
 | Chặng | PR | Mục đích | Trạng thái |
 |---|---|---|---|
 | Nền | 0 | Thiết kế và kế hoạch | Xong |
-| | 1 | CI chạy mọi kiểm tra | Code xong ở local; chờ push để chạy trên Linux |
+| | 1 | CI chạy mọi kiểm tra | PR 52, chờ CI xanh và merge |
 | | 2 | `cluster.json` và package Python dùng chung | Chưa làm |
 | Dựng và xóa | 3 | Terraform: hai state, module `app-pool` | Chưa làm |
 | | 4 | Ansible: môi trường chung và role lõi | Chưa làm |
@@ -89,14 +89,15 @@ Từ PR 3 tới khi được viết lại, workflow 03–06 trên `rebuild` chư
   - `summary`: `if: always()`, đỏ nếu có job nào ở trên không thành công
 - [x] **Bước 3:** Chạy `git grep -n -e 00-validate-iac-pr -e 06-db-replication-ci`, sửa từng chỗ rồi xóa hai file cũ.
 - [x] **Bước 4:** So `pytest --collect-only -q` với các hàm test trong source. Phải thấy đủ 5 file bị sót. Kết quả: 167/167 hàm, 24/24 file.
-- [ ] **Bước 5:** Khi được duyệt thì push và mở PR. Liệt kê lỗi lint có sẵn trong PR; chỉ bỏ qua một lỗi khi có lý do ghi ngay tại chỗ.
-- [ ] **Bước 6:** Chứng minh gate có tác dụng: push tạm một test sai, xác nhận `summary` đỏ, rồi gỡ đi.
+- [x] **Bước 5:** Khi được duyệt thì push và mở PR. Liệt kê lỗi lint có sẵn trong PR; chỉ bỏ qua một lỗi khi có lý do ghi ngay tại chỗ.
+- [x] **Bước 6:** Chứng minh gate có tác dụng. Không cần tạo lỗi giả: ở run 51961763425, `lint` lỗi thật và `summary` đỏ theo, trong khi 4 job còn lại xanh.
 
 **Ghi chú khi làm**
-- Trên Windows: 200 pass, 32 fail. 27 lỗi do Python gọi `bash` của WSL đang hỏng, 5 lỗi do quyền file kiểu Linux. Chưa có kết quả trên Linux.
+- Trên Windows: 200 pass, 32 fail. 27 lỗi do Python gọi `bash` của WSL đang hỏng, 5 lỗi do quyền file kiểu Linux. Trên Linux, job `unit` xanh ngay lần chạy đầu.
 - Phiên bản collection trong `ansible/requirements.yml` là bản mới nhất ngày 2026-12-26, chỉ dùng cho CI. So với bản trên CT120 ở L1.
+- `shell: bash` trên GitHub bật sẵn `pipefail`, nên `lệnh | grep -q` có thể báo lỗi dù kết quả đúng. Dùng `grep ... >/dev/null`.
 
-**Xong khi:** CI xanh trên Linux, đủ file test được thu thập, và lỗi cố ý đã làm `summary` đỏ.
+**Xong khi:** CI xanh trên Linux, đủ file test được thu thập, và một job lỗi đã làm `summary` đỏ.
 
 ---
 

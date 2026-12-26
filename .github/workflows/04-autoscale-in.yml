@@ -193,7 +193,7 @@ jobs:
         working-directory: /opt/meowcloud-iac/terraform
         run: |
           terraform init -input=false -lockfile=readonly
-          terraform state list | grep -q '^proxmox_virtual_environment_container\.' || {
+          terraform state list | grep '^proxmox_virtual_environment_container\.' >/dev/null || {
             echo "::error::Terraform compute state missing; refusing scale-in."
             exit 1
           }
