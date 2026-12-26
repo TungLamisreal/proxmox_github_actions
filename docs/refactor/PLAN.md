@@ -27,6 +27,34 @@
 - PR vừa refactor vừa sửa bug: commit refactor trước, sau đó mỗi bug một commit.
 - Dừng chờ duyệt sau mỗi PR, rồi hỏi 2 câu phỏng vấn.
 
+## Quy tắc đặt tên
+
+Áp dụng cho code mới và file được viết lại. Không mở PR chỉ để đổi tên hàng loạt.
+
+| Loại | Kiểu | Ví dụ |
+|---|---|---|
+| File workflow | Số luồng + kebab-case; giữ tên file `00`–`06` hiện có | `01-provision-infra.yml` |
+| Tên hiển thị của workflow | `NN - Động từ + đối tượng` | `03 - Scale out application pool` |
+| Job, step `id` của GitHub Actions | kebab-case; job là hành động hoặc tên khâu | `verify-clean`, `compensate` |
+| Input, output | snake_case | `created_vmids` |
+| Biến môi trường, secret, variable | UPPER_SNAKE_CASE | `PROXMOX_API_URL` |
+| Playbook | kebab-case, bắt đầu bằng động từ, không đánh số; thứ tự nằm ở nơi gọi | `migrate-schema.yml` |
+| Role Ansible | snake_case, danh từ | `loadbalancer`, `lxc_exporter` |
+| Biến của role | snake_case, có tên role ở đầu | `backend_image` |
+| Terraform resource, variable, output | snake_case, không lặp lại loại resource | `firewall_rules.backend`, không phải `backend_fw_rules` |
+| Module Terraform | kebab-case | `app-pool` |
+| Python: file, hàm, biến | snake_case; hàm bắt đầu bằng động từ, trừ hàm chỉ trả về một giá trị | `load_cluster()`, `vmid()` |
+| Python: class, hằng số | PascalCase, UPPER_SNAKE_CASE | `StateError`, `DEFAULT_PATH` |
+| Test | `test_` + kết quả mong đợi | `test_baseline_is_never_reduced` |
+
+**Một thành phần, một tên:** `backend`, `frontend`, `loadbalancer`, `database`, `observer`, `tunnel`. Không dùng `be`, `fe`, `lb`, `db` cho tên mới. Dùng số ít, trừ group trong inventory Ansible (`backends`) vì playbook hiện có đang gọi như vậy.
+
+- Không đưa số hiệu giai đoạn vào tên, như `db06_`, `db07_`. Tên phải nói được việc nó làm.
+- Boolean đặt như câu hỏi có/không: `is_leader`, `has_backup`.
+- Giá trị có đơn vị thì ghi đơn vị: `ram_reserve_mb`, `timeout_seconds`.
+- **Không đổi tên thứ đang tồn tại ngoài repo** nếu chưa có kế hoạch riêng: hostname (`be-1`), tên máy trong inventory (`backend-01`, `lb-01`, `db-01`), secret trên GitHub, file trong `/opt/meowcloud-iac/state`.
+- Đổi tên resource Terraform khi state đang có máy sẽ khiến máy bị xóa rồi tạo lại. Chỉ đổi trước mốc L1, khi cụm được dựng lại từ đầu; sau đó phải dùng block `moved`.
+
 ## Trường hợp dễ bị bỏ sót
 
 | Đầu vào hoặc tình huống | Hành vi mong đợi | PR |
@@ -194,6 +222,8 @@ def test_inventory_matches_the_previous_renderer(backend, frontend):
 
 **Đổi hành vi:** số máy vượt `max` bị từ chối; Terraform không còn gọi `select_lxc_template.py`.
 **Test:** `fmt`, `validate`; `terraform test` với provider giả lập cho 3 và 5 máy (đúng VMID, IP, gateway), 6 máy bị từ chối; root `app` không chứa resource nào của DB, LB, observer hay tunnel.
+
+**Đặt tên:** đổi key trong `cluster.json` sang số ít (`tunnel`, `loadbalancer`, `database`) trước khi Terraform bắt đầu đọc file này.
 
 ### PR 4: Ansible: môi trường chung và role lõi
 
