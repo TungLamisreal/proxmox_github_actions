@@ -1,0 +1,23 @@
+---
+- name: Deploy the backend pool
+  hosts: backends
+  become: true
+  gather_facts: false
+  serial: "{{ rolling_batch_size | default('100%') }}"
+  roles:
+    - backend
+
+- name: Deploy the frontend pool
+  hosts: frontends
+  become: true
+  gather_facts: false
+  serial: "{{ rolling_batch_size | default('100%') }}"
+  roles:
+    - frontend
+
+- name: Configure the load balancers
+  hosts: loadbalancers
+  become: true
+  gather_facts: false
+  roles:
+    - loadbalancer

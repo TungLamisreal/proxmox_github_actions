@@ -40,7 +40,7 @@ exit 0
         env['MOCK_PACKAGES']+=','+sorted(forbidden)[0]
         assert subprocess.run(['bash',str(ROLE_SCRIPT),role],env=env,capture_output=True).returncode!=0
 
-@pytest.mark.parametrize('file',list(ROOT.glob('.github/workflows/*.yml'))+list(ROOT.glob('ansible/playbooks/*.yml')))
+@pytest.mark.parametrize('file',list(ROOT.glob('.github/workflows/*.yml'))+list(ROOT.glob('ansible/playbooks/**/*.yml'))+list(ROOT.glob('ansible/roles/**/*.yml')))
 def test_yaml_syntax(file):
     assert yaml.safe_load(file.read_text()) is not None
 

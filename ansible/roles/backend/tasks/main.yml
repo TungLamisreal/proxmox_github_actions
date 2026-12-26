@@ -1,0 +1,92 @@
+- name: Ensure Docker and Node Exporter active
+  ansible.builtin.service:
+    name: "{{ item }}"
+    state: started
+    enabled: true
+  loop:
+    - docker
+    - prometheus-node-exporter
+
+- name: Inspect requested Backend image locally
+  ansible.builtin.command:
+    argv: [docker, image, inspect, "{{ backend_image }}"]
+  register: backend_local_image
+  changed_when: false
+  failed_when: false
+
+- name: Require credentials before pulling an uncached GHCR release
+  ansible.builtin.assert:
+    that:
+      - lookup('env', 'GHCR_USERNAME') | length > 0
+      - lookup('env', 'GHCR_TOKEN') | length > 0
+    fail_msg: "GHCR image is missing locally; set GHCR_USERNAME and GHCR_TOKEN in Actions."
+  when: backend_image_is_remote and backend_local_image.rc != 0
+  no_log: true
+
+- name: Pull pinned Backend application release from GHCR
+  when: backend_image_is_remote and backend_local_image.rc != 0
+  block:
+    - name: Authenticate with GHCR (temporary)
+      community.docker.docker_login:
+        registry_url: ghcr.io
+        username: "{{ lookup('env', 'GHCR_USERNAME') }}"
+        password: "{{ lookup('env', 'GHCR_TOKEN') }}"
+      no_log: true
+    - name: Pull immutable Backend image
+      ansible.builtin.command:
+        argv: [docker, pull, "{{ backend_image }}"]
+  always:
+    - name: Remove temporary GHCR Docker login
+      community.docker.docker_login:
+        registry_url: ghcr.io
+        state: absent
+      no_log: true
+
+- name: Require local Backend image (fail closed)
+  ansible.builtin.command:
+    argv: [docker, image, inspect, "{{ backend_image }}"]
+  changed_when: false
+
+- name: Start Backend API container using selected release
+  community.docker.docker_container:
+    name: meow-backend-app
+    image: "{{ backend_image }}"
+    pull: never
+    state: started
+    restart_policy: always
+    hostname: "{{ inventory_hostname }}"
+    env: >-
+      {{ {
+        'DB_HOST': backend_crud_config.db_host,
+        'DB_PORT': backend_crud_config.db_port | string,
+        'DB_NAME': backend_crud_config.db_name,
+        'DB_USER': backend_crud_config.db_user,
+        'DB_PASSWORD': backend_crud_config.db_password,
+        'DEMO_TOKEN': backend_crud_config.demo_token
+      } if (backend_crud_config.initialized | default(false) | bool) else {} }}
+    published_ports:
+      - "5000:5000"
+  no_log: true
+
+- name: Verify Backend health
+  ansible.builtin.uri:
+    url: http://127.0.0.1:5000/health
+    return_content: true
+    status_code: 200
+  register: backend_health
+  retries: 8
+  delay: 2
+  until: >-
+    backend_health.status == 200 and
+    backend_health.json.status | default('') == 'UP'
+
+- name: Verify pinned Backend application version
+  ansible.builtin.uri:
+    url: http://127.0.0.1:5000/version
+    return_content: true
+    status_code: 200
+  register: backend_version_check
+  retries: 5
+  delay: 2
+  until: backend_version_check.json.version | default('') == backend_version
+  when: backend_image_is_remote and backend_version | length > 0

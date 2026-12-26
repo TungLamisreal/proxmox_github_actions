@@ -227,12 +227,12 @@ jobs:
     runs-on: self-hosted
     timeout-minutes: 15
     env:
-      ANSIBLE_CONFIG: /opt/meowcloud-iac/ansible/ansible.cfg
       GHCR_USERNAME: ${{ github.actor }}
       GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       MEOW_MIGRATION_IMAGE: ${{ needs.build.outputs.backend_image }}
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/ansible-env
       - name: Fail closed if isolated PostgreSQL DB has not been bootstrapped
         shell: bash
         run: |
@@ -247,8 +247,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          export HOME=/home/github-runner
-          export PATH="/home/github-runner/.venvs/ansible-2.21/bin:$PATH"
           ansible -i /opt/meowcloud-iac/ansible/inventory.ini backend-01 \
             -m ansible.builtin.wait_for -a "host=192.168.150.100 port=5432 timeout=8"
       - name: Run versioned database migration (single BE, transactional)
@@ -256,8 +254,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          export HOME=/home/github-runner
-          export PATH="/home/github-runner/.venvs/ansible-2.21/bin:$PATH"
           ansible-playbook -i /opt/meowcloud-iac/ansible/inventory.ini \
             playbooks/09-migrate-crud.yml
 
@@ -271,7 +267,6 @@ jobs:
     runs-on: self-hosted
     timeout-minutes: 35
     env:
-      ANSIBLE_CONFIG: /opt/meowcloud-iac/ansible/ansible.cfg
       ANSIBLE_FORCE_COLOR: "1"
       GHCR_USERNAME: ${{ github.actor }}
       GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -279,6 +274,7 @@ jobs:
       FRONTEND_RELEASE: ${{ needs.build.outputs.frontend_image }}
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/ansible-env
 
       - name: Fail-closed preflight for runtime inventory and desired state
         shell: bash
@@ -293,15 +289,12 @@ jobs:
           test -r /opt/meowcloud-iac/state/meowcrud.json
           python3 scripts/db_ha_vip.py --check
           jq -e '.initialized == true and .db_host == "192.168.150.100" and .db_name == "meowcloud_demo" and (.db_password | length > 0) and (.demo_token | length > 0)' /opt/meowcloud-iac/state/meowcrud.json >/dev/null
-          test -x /home/github-runner/.venvs/ansible-2.21/bin/ansible-playbook
           jq -e '.backend_count >= 3 and .frontend_count >= 3' /opt/meowcloud-iac/state/autoscale.tfvars.json
 
       - name: Verify PostgreSQL TCP reachable from every existing Backend LXC
         shell: bash
         run: |
           set -euo pipefail
-          export HOME="/home/github-runner"
-          export PATH="/home/github-runner/.venvs/ansible-2.21/bin:$PATH"
           ansible -i /opt/meowcloud-iac/ansible/inventory.ini backends -f 3 \
             -m ansible.builtin.wait_for -a "host=192.168.150.100 port=5432 timeout=8"
 
@@ -311,18 +304,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          export HOME="/home/github-runner"
-          export PATH="/home/github-runner/.venvs/ansible-2.21/bin:$PATH"
-          export LANG="C.UTF-8" LC_ALL="C.UTF-8"
           INVENTORY=/opt/meowcloud-iac/ansible/inventory.ini
           ansible-playbook -i "$INVENTORY" playbooks/03-setup-backend.yml \
-            -e 'meow_rolling_batch_size=1' \
-            -e "meow_backend_image=$BACKEND_RELEASE" \
-            -e "meow_app_version=$GITHUB_SHA"
+            -e 'rolling_batch_size=1' \
+            -e "backend_image=$BACKEND_RELEASE" \
+            -e "backend_version=$GITHUB_SHA"
           ansible-playbook -i "$INVENTORY" playbooks/04-setup-frontend.yml \
-            -e 'meow_rolling_batch_size=1' \
-            -e "meow_frontend_image=$FRONTEND_RELEASE" \
-            -e "meow_app_version=$GITHUB_SHA"
+            -e 'rolling_batch_size=1' \
+            -e "frontend_image=$FRONTEND_RELEASE" \
+            -e "frontend_version=$GITHUB_SHA"
 
       - name: Verify both releases through production VIP
         id: smoke
@@ -388,13 +378,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          export HOME="/home/github-runner"
-          export PATH="/home/github-runner/.venvs/ansible-2.21/bin:$PATH"
-          export LANG="C.UTF-8" LC_ALL="C.UTF-8"
           INVENTORY=/opt/meowcloud-iac/ansible/inventory.ini
           # Old manifest is unchanged until the publish step succeeds.
           ansible-playbook -i "$INVENTORY" playbooks/03-setup-backend.yml \
-            -e 'meow_rolling_batch_size=1'
+            -e 'rolling_batch_size=1'
           ansible-playbook -i "$INVENTORY" playbooks/04-setup-frontend.yml \
-            -e 'meow_rolling_batch_size=1'
+            -e 'rolling_batch_size=1'
           echo "::warning::Rollback attempted; verify VIP and all guests before retry."
