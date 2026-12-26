@@ -99,7 +99,8 @@ jobs:
           yq '.jobs.app.env | to_entries | .[] | .key + "=" + .value' .github/workflows/02-destroy-infra.yml | tee destroy.env
           test -s destroy.env
           cp tests/fixtures/app_state_with_leftover.json /opt/meowcloud-iac/state/app.tfstate
-          env $(cat destroy.env) terraform -chdir=terraform/app plan -destroy -input=false -no-color "-var-file=$PWD/capacity.json"
+          mapfile -t inputs < destroy.env
+          env "${inputs[@]}" terraform -chdir=terraform/app plan -destroy -input=false -no-color "-var-file=$PWD/capacity.json"
 
   ansible:
     name: "Ansible syntax"
