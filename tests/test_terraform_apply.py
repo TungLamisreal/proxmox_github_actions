@@ -85,3 +85,16 @@ def test_invalid_input_stops_before_terraform(tmp_path, overrides):
     assert result.returncode != 0
     assert outputs["attempted"] == "false"
     assert commands == ""
+
+
+def test_destroy_plans_a_removal_and_applies_that_plan(tmp_path):
+    result, outputs, commands = apply(tmp_path, ["delete"], POLICY="destroy", EXPECTED_VMIDS="")
+    assert result.returncode == 0, result.stderr
+    assert outputs["applied"] == "true"
+    plan = next(line for line in commands.splitlines() if " plan " in line)
+    assert " -destroy" in plan
+
+
+def test_other_policies_never_plan_a_removal(tmp_path):
+    _, _, commands = apply(tmp_path, ["create"])
+    assert "-destroy" not in commands

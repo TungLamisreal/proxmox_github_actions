@@ -1,26 +1,26 @@
-# ==============================================================================
-# FILE: .github/workflows/02-destroy-infra.yml
-# CHỨC NĂNG: Hủy diệt có kiểm soát các VM/CT thuộc phạm vi Lab (Bảo toàn Golden Images)
-# ==============================================================================
-name: "02 - Destroy MeowCloud Lab Infrastructure"
+name: "02 - Destroy infrastructure"
 
 on:
   workflow_dispatch:
     inputs:
-      confirm_destroy:
-        description: "Gõ chính xác 'DESTROY-MEOWCLOUD' để xác nhận xóa các VM/LXC của Lab:"
+      confirm:
+        description: "Type DESTROY-MEOWCLOUD to delete every lab machine"
         required: true
-        default: ""
         type: string
-      tf_parallelism:
-        description: "Destroy concurrency: 1 or 2; default is 2"
+      data_loss:
+        description: "Database data: keep a verified backup, or discard it"
         required: true
-        default: "2"
-        type: string
+        type: choice
+        options:
+          - backup-verified
+          - discard-demo-data
 
 concurrency:
   group: meowcloud-iac-state
   cancel-in-progress: false
+
+permissions:
+  contents: read
 
 env:
   TF_VAR_proxmox_api_url: ${{ secrets.PROXMOX_API_URL }}
@@ -28,91 +28,83 @@ env:
   TF_VAR_proxmox_api_token_secret: ${{ secrets.PROXMOX_API_TOKEN_SECRET }}
 
 jobs:
-  destroy-infrastructure:
-    name: "Terraform Destroy Lab Workloads"
+  guard:
+    name: "Check that destroying is safe"
     runs-on: self-hosted
-    timeout-minutes: 30
-    env:
-      TF_DESTROY_PARALLELISM: ${{ inputs.tf_parallelism || '2' }}
-
+    timeout-minutes: 5
     steps:
-      - name: "0. Abort if autoscale webhook is active"
-        run: |
-          set -euo pipefail
-          if systemctl is-active --quiet meowcloud-webhook.service; then
-            echo "::error::Autoscale webhook is ACTIVE. Stop it on CT120 before 01/02."
-            exit 1
-          fi
-          echo "[PASS] Autoscale webhook is not active"
-
-      - name: "1. Checkout Repository"
-        uses: actions/checkout@v4
-
-      - name: "2. Security Confirmation Gate"
-        run: |
-          if [ "${{ github.event.inputs.confirm_destroy }}" != "DESTROY-MEOWCLOUD" ]; then
-            echo "ERROR: Chuỗi xác nhận không khớp! Bạn phải nhập chính xác: DESTROY-MEOWCLOUD"
-            exit 1
-          fi
-          echo "Xác nhận hợp lệ. Bắt đầu quy trình thu hồi tài nguyên Lab..."
-
-      - name: "3. Abort on locked workloads (never unlock a running backup/task)"
-        run: |
-          set -euo pipefail
-          SSH_CMD="ssh -o StrictHostKeyChecking=no -i /home/github-runner/.ssh/id_ed25519 root@192.168.150.49"
-          locked="$($SSH_CMD "grep -l '^lock:' /etc/pve/nodes/*/lxc/*.conf /etc/pve/nodes/*/qemu-server/*.conf 2>/dev/null || true")"
-          if [ -n "$locked" ]; then
-            echo "[STOP] Locked guest(s): $locked. Investigate backup/task before destroy."; exit 1
-          fi
-
-      - name: "3a. Read-only RBD checks from DB host nodes"
+      - uses: actions/checkout@v4
+      - name: Check the request, the backup and the runner
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+          DATA_LOSS: ${{ inputs.data_loss }}
+        run: python3 scripts/destroy_guard.py --confirm "$CONFIRM" --data-loss "$DATA_LOSS"
+      - name: Check cluster quorum and storage
         run: python3 scripts/destroy_db_rbd_recovery.py --mode preflight
 
-      - name: "3b. Unregister MeowCloud HA resources"
+  app:
+    name: "Destroy backend and frontend machines"
+    needs: [guard]
+    runs-on: self-hosted
+    timeout-minutes: 20
+    env:
+      TF_VAR_template_vmid: "0"
+      TF_VAR_template_node: unused
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/write_baseline_capacity.py --output "$RUNNER_TEMP/capacity.json"
+      - uses: ./.github/actions/terraform-apply
+        with:
+          root: app
+          policy: destroy
+          var-file: ${{ runner.temp }}/capacity.json
+
+  platform:
+    name: "Destroy fixed machines"
+    needs: [app]
+    runs-on: self-hosted
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Remove high availability rules
         run: python3 scripts/pve_cluster_policy.py --mode remove-ha --allow-owned-missing-rule
+      - id: destroy
+        continue-on-error: true
+        uses: ./.github/actions/terraform-apply
+        with:
+          root: platform
+          policy: destroy
+      - name: Detach database disks that no longer exist
+        if: steps.destroy.outcome == 'failure'
+        run: python3 scripts/destroy_db_rbd_recovery.py --mode repair-missing-references
+      - name: Retry once after the repair
+        if: steps.destroy.outcome == 'failure'
+        uses: ./.github/actions/terraform-apply
+        with:
+          root: platform
+          policy: destroy
 
-      - name: "4. Terraform Destroy"
-        working-directory: ./terraform
+  verify:
+    name: "Verify that nothing is left"
+    needs: [platform]
+    runs-on: self-hosted
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/destroy_db_rbd_recovery.py --mode verify-clean
+      - run: python3 scripts/clear_capacity.py
+
+  summary:
+    name: "Summary"
+    if: always()
+    needs: [guard, app, platform, verify]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require every job to succeed
         env:
-          # Legacy Docker templates exist until after 02; never enable this in 00/01/03/04.
-          MEOWCLOUD_ALLOW_LEGACY_TEMPLATE_FOR_DESTROY: "1"
-        run: |
-          set -euo pipefail
-          PARALLEL="$TF_DESTROY_PARALLELISM"
-          case "$PARALLEL" in
-            1|2) echo "[PASS] Parallelism=$PARALLEL" ;;
-            *) echo "::error::Only parallelism 1 or 2 is supported"; exit 1 ;;
-          esac
-          terraform init -input=false
-          if terraform destroy -auto-approve -input=false -parallelism="$PARALLEL"; then
-            echo "[PASS] Terraform destroy completed"
-          else
-            echo "::warning::Destroy failed; testing narrow DB RBD recovery"
-            python3 ../scripts/destroy_db_rbd_recovery.py --mode repair-missing-references || {
-              echo "::error::No provably safe DB RBD recovery; aborting"; exit 1;
-            }
-            echo "[RETRY] Terraform destroy once after DB missing-reference repair"
-            terraform destroy -auto-approve -input=false -parallelism="$PARALLEL"
-          fi
-          remaining="$(terraform state list)"
-          if [ -n "$remaining" ]; then
-            echo "::error::Terraform state is not empty after destroy"
-            printf "%s\n" "$remaining"
-            exit 1
-          fi
-          echo "[PASS] Terraform state is empty"
-
-      - name: "4b. Refuse residual MeowCloud guests or RBD disks"
-        run: python3 scripts/destroy_db_rbd_recovery.py --mode verify-clean
-
-      - name: "5. Verify Golden Images Remain Intact"
-        run: |
-          SSH_CMD="ssh -o StrictHostKeyChecking=no -i /home/github-runner/.ssh/id_ed25519 root@192.168.150.49"
-          echo "=== Xác nhận 3 Golden Images vẫn được bảo toàn nguyên vẹn ==="
-          $SSH_CMD "ls -lh /mnt/pve/shared-fs/template/cache/meowcloud-lxc-*.tar.zst"
-          for vmid in 9001 9002 9003; do
-            $SSH_CMD "ls /etc/pve/nodes/*/qemu-server/${vmid}.conf >/dev/null" || {
-              echo "::error::Missing golden DB template VMID ${vmid}"; exit 1;
-            }
-          done
-          echo "[PASS] All 3 golden DB templates still registered"
+          RESULTS: ${{ toJSON(needs) }}
+        run: >-
+          python3 scripts/workflow_summary.py --results "$RESULTS"
+          --required guard app platform verify

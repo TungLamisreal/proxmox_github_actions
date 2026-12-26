@@ -6,16 +6,12 @@ import subprocess
 
 from meowcloud.config import FIXED_GROUPS, POOLS, address, elastic_vmids, load_cluster, vmid
 from meowcloud.proxmox import api_get, select_app_template
+from meowcloud.runner import (
+    STATE_DIRECTORY, missing_credentials, missing_files, stop_on, webhook_is_active)
 from meowcloud.state import StateError, read_json
 
-STATE_DIRECTORY = Path("/opt/meowcloud-iac/state")
 VAULT_PASSWORD_FILE = Path("/home/github-runner/.vault_pass")
-CREDENTIALS = ("TF_VAR_proxmox_api_url", "TF_VAR_proxmox_api_token_id", "TF_VAR_proxmox_api_token_secret")
 TAKEOVER_MARKER = "/opt/meowcloud-patroni/takeover.lock"
-
-
-def webhook_is_active():
-    return subprocess.run(["systemctl", "is-active", "--quiet", "meowcloud-webhook.service"], check=False).returncode == 0
 
 
 def patroni_marker(host, key):
@@ -33,14 +29,9 @@ def check_runner(cluster):
     if webhook_is_active():
         yield "The autoscale webhook is running. Stop meowcloud-webhook.service first."
     guest_key = cluster["ssh"]["guest_key"]
-    for path in (guest_key, f"{guest_key}.pub", cluster["ssh"]["pve_key"], VAULT_PASSWORD_FILE):
-        if not Path(path).is_file() or not Path(path).stat().st_size:
-            yield f"{path} is missing or empty."
+    yield from missing_files(guest_key, f"{guest_key}.pub", cluster["ssh"]["pve_key"], VAULT_PASSWORD_FILE)
     if not os.access(STATE_DIRECTORY, os.W_OK):
         yield f"{STATE_DIRECTORY} is missing or not writable."
-    for name in CREDENTIALS:
-        if not os.environ.get(name):
-            yield f"{name} is not set."
 
 
 def check_templates(cluster, guests, online_nodes):
@@ -116,9 +107,10 @@ def main():
     args = parser.parse_args()
     cluster = load_cluster()
 
-    problems = list(check_runner(cluster))
+    credentials = missing_credentials()
+    problems = [*check_runner(cluster), *credentials]
     template = None
-    if all(os.environ.get(name) for name in CREDENTIALS):
+    if not credentials:
         online_nodes = [node["node"] for node in api_get("/nodes") if node["status"] == "online"]
         guests = api_get("/cluster/resources?type=vm")
         existing = {guest["vmid"] for guest in guests}
@@ -129,9 +121,7 @@ def main():
         problems += check_machines(cluster, existing)
         problems += check_databases(cluster, existing)
 
-    if problems:
-        print("\n".join(f"::error::{problem}" for problem in problems))
-        raise SystemExit(1)
+    stop_on(problems)
     with args.github_output.open("a", encoding="utf-8") as output:
         output.write(f"template_vmid={template['vmid']}\ntemplate_node={template['node']}\n")
     print(f"Ready to provision with template {template['vmid']} on {template['node']}.")

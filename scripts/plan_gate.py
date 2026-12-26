@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import sys
 
-from meowcloud.config import elastic_vmids, load_cluster
+from meowcloud.config import elastic_vmids, lab_vmids, load_cluster
 
 MACHINE_TYPES = {"proxmox_virtual_environment_container", "proxmox_virtual_environment_vm"}
 KNOWN_ACTIONS = {"no-op", "read", "create", "update", "delete"}
@@ -45,15 +45,18 @@ def find_violations(plan, policy, expected, cluster):
         f"VMID {vmid} is outside the elastic range"
         for vmid in sorted(expected - elastic_vmids(cluster))
     ]
+    deletable = {"scale-in": expected, "destroy": lab_vmids(cluster)}.get(policy, set())
     for resource in plan.get("resource_changes", []):
         actions, vmid = set(resource["change"]["actions"]), changed_vmid(resource)
         label = f"{resource['address']} (VMID {vmid})"
         if actions - KNOWN_ACTIONS:
             violations.append(f"{label}: unsupported actions {sorted(actions)}")
-        if "delete" in actions and not (policy == "scale-in" and vmid in expected):
+        if "delete" in actions and vmid not in deletable:
             violations.append(f"{label}: {policy} must not delete or replace it")
-        if "create" in actions and policy == "scale-in":
-            violations.append(f"{label}: scale-in must not create or replace it")
+        if "create" in actions and policy in ("scale-in", "destroy"):
+            violations.append(f"{label}: {policy} must not create or replace it")
+        if "update" in actions and policy == "destroy":
+            violations.append(f"{label}: destroy must not update it")
 
     if policy in SCALING_POLICIES:
         actual = machines_with(plan, "create" if policy == "scale-out" else "delete")
@@ -62,7 +65,7 @@ def find_violations(plan, policy, expected, cluster):
 
     gateway = cluster["network"]["gateway"]
     gateways = list(planned_gateways(plan))
-    if not gateways:
+    if not gateways and policy != "destroy":
         violations.append("no guest with a gateway in the plan")
     violations.extend(f"{address}: gateway {actual}, expected {gateway}" for address, actual in gateways if actual != gateway)
     return violations
@@ -82,7 +85,7 @@ def parse_vmids(value):
 def main():
     parser = argparse.ArgumentParser(description="Refuse a Terraform plan that changes more than requested")
     parser.add_argument("--plan-json", type=Path, required=True)
-    parser.add_argument("--policy", choices=("no-delete", *SCALING_POLICIES), required=True)
+    parser.add_argument("--policy", choices=("no-delete", "destroy", *SCALING_POLICIES), required=True)
     parser.add_argument("--expected-vmids", type=parse_vmids, default=set())
     parser.add_argument("--created-file", type=Path, required=True)
     args = parser.parse_args()

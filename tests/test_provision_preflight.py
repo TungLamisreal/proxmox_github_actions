@@ -5,6 +5,7 @@ import pytest
 
 import provision_preflight as preflight
 from meowcloud.config import load_cluster
+from meowcloud.runner import CREDENTIALS
 
 CONTAINER = "proxmox_virtual_environment_container"
 MACHINE = "proxmox_virtual_environment_vm"
@@ -31,7 +32,7 @@ def lab(tmp_path, monkeypatch):
     monkeypatch.setattr(preflight, "STATE_DIRECTORY", state)
     monkeypatch.setattr(preflight, "webhook_is_active", lambda: False)
     monkeypatch.setattr(preflight, "patroni_marker", lambda *_: "absent")
-    for name in preflight.CREDENTIALS:
+    for name in CREDENTIALS:
         monkeypatch.setenv(name, "test")
 
     templates = cluster["templates"]

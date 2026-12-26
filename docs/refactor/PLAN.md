@@ -75,8 +75,8 @@
 | Dựng và xóa | 3 | Terraform: hai state, module `app-pool` | Xong (PR 54) |
 | | 4 | Ansible: môi trường chung và role lõi | Xong (PR 55) |
 | | 5 | Action `terraform-apply` và gate | Xong (PR 56) |
-| | 6 | **Workflow 01, lõi** | Code xong ở local; chờ PR |
-| | 7 | **Workflow 02** → lab L1 | Chưa làm |
+| | 6 | **Workflow 01, lõi** | Xong (PR 57) |
+| | 7 | **Workflow 02** → lab L1 | Code xong ở local; chờ PR |
 | | 8 | Workflow 01, phần phụ | Chưa làm |
 | Database | 9 | **Workflow 06** → lab L2 | Chưa làm |
 | Ứng dụng | 10 | **Workflow 05** → lab L3 | Chưa làm |
@@ -332,6 +332,22 @@ def test_inventory_matches_the_previous_renderer(backend, frontend):
 **File:** viết lại `02-destroy-infra.yml`; sửa `destroy_db_rbd_recovery.py` để đọc `platform.tfstate` và dùng key Proxmox.
 **Đổi hành vi:** xóa `app` trước, `platform` sau; thêm input `data_loss` với `backup-verified` và `discard-demo-data`. `backup-verified` kiểm tra có bản dump mới, không rỗng, nằm ngoài các máy sắp bị xóa. Chỉ xóa file capacity khi cả hai state đã trống.
 **Test:** sai chuỗi xác nhận, thiếu dump, dump rỗng; xóa `app` lỗi thì không đụng `platform`, giữ file capacity.
+
+**Ghi chú khi làm**
+- `scripts/destroy_guard.py` kiểm tra chuỗi xác nhận, webhook, key Proxmox, backup và máy đang bị khóa. `scripts/clear_capacity.py` chỉ xóa file capacity khi cả hai state trống.
+- Xóa cũng đi qua action `terraform-apply`, với policy mới `destroy`: chỉ cho xóa máy có trong `cluster.json`. CT120 và template không thể nằm trong plan được duyệt, nên bỏ bước kiểm tra template sau khi xóa; `preflight` của `01` vẫn kiểm tra template.
+- **Backup** là file `*.sql` mới nhất trong `/opt/meowcloud-iac/backups` trên CT120, không quá 24 giờ, có dòng kết thúc của `pg_dumpall`. Workflow không tự tạo backup, và không thử restore: file đầy đủ chưa chứng minh restore được.
+- Xóa `platform` lỗi: gỡ tham chiếu tới ổ đĩa DB không còn tồn tại rồi thử lại đúng một lần. Script gỡ báo lỗi nếu không chứng minh được nguyên nhân, nên lỗi khác vẫn làm đỏ workflow.
+- Gỡ HA nằm trong job `platform`, vì HA chỉ gồm DB, LB và observer. `app` lỗi thì HA còn nguyên.
+- Bỏ input `tf_parallelism`: luôn xóa từng tài nguyên một, chậm hơn mức 2 trước đây.
+- Kết nối SSH tới Proxmox host dùng chung `run_on_host` với key `id_ed25519_pve`; bỏ hai bản `remote()` trùng nhau.
+- Thử với Terraform thật và state giả có 4 backend: plan xóa đủ 28 và 32 tài nguyên, kể cả máy ngoài baseline.
+
+| Assertion cũ | Test mới |
+|---|---|
+| Có đúng hai lệnh `terraform destroy`, có `repair-missing-references` | `test_ignored_platform_failure_always_leads_to_a_checked_repair_and_one_retry` |
+| Có `verify-clean` | `test_capacity_is_cleared_only_after_the_cluster_is_clean` |
+| `tf_parallelism` mặc định 2 | Bỏ cùng input |
 
 ### PR 8: Workflow 01, phần phụ
 

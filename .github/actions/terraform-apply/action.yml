@@ -5,7 +5,7 @@ inputs:
     description: "Terraform root: platform or app"
     required: true
   policy:
-    description: "Allowed changes: no-delete, scale-out or scale-in"
+    description: "Allowed changes: no-delete, scale-out, scale-in or destroy"
     required: true
   expected-vmids:
     description: Comma-separated VMIDs that scale-out creates or scale-in deletes

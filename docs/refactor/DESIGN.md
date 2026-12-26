@@ -176,7 +176,7 @@ README.md
 ```
 01: preflight → platform → app → configure → verify → summary
                                                 └→ phần phụ thêm ở PR 8
-02: guard → destroy (app → platform) → verify-clean → summary
+02: guard → app → platform → verify → summary
 06: giữ 19 job hiện có
 05: validate → build → migrate → deploy → verify → publish → summary
                                     └─ lỗi ─→ rollback ─────┘
@@ -211,7 +211,8 @@ Sau 01, `/` là trang mặc định của Nginx. Giao diện MeowCloud chỉ có
 | 01 configure | Cấu hình guest | SSH hoặc dịch vụ chưa sẵn sàng | Ansible recap | Chờ SSH và healthcheck có giới hạn; hết hạn thì dừng, chạy lại workflow được | Tự động, rồi thủ công |
 | 01 ha-policy | HA rule của PVE | API lỗi | Đọc lại policy | Fail-closed | Thủ công |
 | 01 security-monitoring | Loki/Alloy, log của PVE | Playbook lỗi | Ansible recap | Fail-closed; job tùy chọn, hiện cảnh báo | Thủ công |
-| 02 destroy | Toàn bộ workload | RBD thiếu reference | State còn tài nguyên | Retry đúng một lần như hiện tại | Tự động |
+| 02 app | Backend, frontend | Xóa dở dang | `attempted` và không `applied` | Fail-closed, không đụng `platform`; chạy lại được | Thủ công |
+| 02 platform | HA, DB, LB, observer, tunnel | Ổ RBD đã mất nhưng DB còn tham chiếu | Script đối chiếu state, máy thật và danh sách RBD | Gỡ tham chiếu, retry đúng một lần; lỗi khác thì dừng | Tự động |
 | 06 takeover | PGDATA, etcd, Patroni | Mọi lỗi | Gate hiện có | Fail-closed, chẩn đoán | Thủ công |
 | 05 migrate | Schema DB | Migration lỗi | Exit code, revision Alembic | Fail-closed, forward-fix | Thủ công |
 | 05 deploy | Container ứng dụng | Rollout hoặc smoke lỗi | Digest đang chạy, smoke qua VIP | Rollback theo digest rồi kiểm tra lại | Tự động |
