@@ -518,12 +518,99 @@ Lần chạy 01 cuối cũng áp dụng PR 64: Prometheus đọc `node_exporter`
 
 **Chưa kiểm chứng:** mất cả máy ảo hoặc cả node Proxmox; gián đoạn nhìn từ app, vì app trên lab còn là image mẫu chưa dùng DB.
 
-### PR 10: Workflow 05
+### PR 10: Workflow 05, deploy ứng dụng
 
-**Lý do:** vấn đề 8 trong DESIGN.md; `/health` còn trả `db_primary` cố định.
-**Đổi hành vi:** `rollback` thành job riêng, kiểm tra digest đang chạy và VIP; `/health` bỏ `db_primary`. Trường này chỉ thấy ở `apps/backend/app.py` và image baseline trong `packer/scripts/10-preload-web-images.sh`; image baseline sửa ở PR 15.
-**Tạm thời:** `migrate` và `deploy` nhận thêm lượt chạy tay từ `rebuild`. Gỡ trước merge cuối.
-**Test:** `tests/smoke_crud.sh` với PostgreSQL; rollback khi image lỗi; chưa có bản phát hành trước.
+**Trạng thái:** thiết kế, chờ duyệt.
+
+**Lý do**
+
+| Vấn đề trong code hiện tại | Hậu quả |
+|---|---|
+| Quay lui là một step trong job `deploy`, chạy xong không kiểm tra | Job hết giờ thì có thể không quay lui; quay lui hỏng cũng không biết |
+| Không rút máy khỏi Nginx trước khi thay container | Request `POST` đang xử lý có thể trả lỗi, vì LB không gửi lại request này |
+| `migrate`, `deploy` bị skip khi biến GitHub tắt, workflow vẫn xanh | Tưởng đã deploy |
+| Playbook và test gọi thẳng `alembic` | App viết bằng ngôn ngữ khác không deploy được |
+| Image được đẩy lên GHCR rồi mới test | GHCR có cả image hỏng |
+| 01 luôn ghi `app-release.json` về bản mẫu | Chạy lại 01 sau 05 làm mất bản app đang chạy |
+| Đoạn đăng nhập và tải image lặp ở role `backend`, `frontend` và playbook migration | Ba chỗ phải sửa giống nhau |
+
+**Sơ đồ job**
+
+```
+PR:                    build ─────────────────────────────────────────→ summary
+main hoặc chạy tay:    build → migrate → deploy → verify ─────────────→ summary
+                                            └─ một trong hai lỗi ─→ rollback ─┘
+```
+
+| Job | Việc làm | Xong khi |
+|---|---|---|
+| `build` | Build hai image, test với PostgreSQL thật, rồi mới đẩy lên GHCR. PR thì không đẩy | Có digest của hai image |
+| `migrate` | Kiểm tra database đã sẵn sàng, chạy lệnh `migrate` trong image mới, một lần, trên backend-01 | Lệnh trả về 0 |
+| `deploy` | Từng máy một: rút khỏi LB → chờ hết request dở → thay container → healthcheck → đưa lại vào LB | Mọi máy đã thay |
+| `verify` | Mọi máy chạy đúng digest và không máy nào còn bị rút; VIP trả đúng version, `/api/db-health` và `/api/stats` đạt. Đạt hết mới ghi `app-release.json` | File đã ghi |
+| `rollback` | Chạy lại đúng playbook deploy với bản trong `app-release.json`, rồi chạy lại đúng playbook kiểm tra | Bản cũ khỏe; workflow vẫn đỏ |
+| `summary` | Dùng `workflow_summary.py` | Đỏ nếu job bắt buộc không thành công |
+
+`migrate`, `deploy`, `verify`, `rollback` chạy trên CT120. `build` và `summary` chạy trên máy của GitHub, nên code từ PR không chạm tới CT120.
+
+**Khi nào deploy**
+- Push vào `main` có đổi `apps/**`: chỉ khi `MEOWCLOUD_APP_CICD_ENABLED=true`. Khi tắt, workflow in cảnh báo "không deploy".
+- Chạy tay: luôn deploy branch được chọn. Không cần đoạn cho phép riêng `rebuild` rồi gỡ sau.
+- Bỏ biến `MEOWCLOUD_CRUD_DEMO_ENABLED`: `app_database.py check` đã chặn khi chưa có database.
+
+**Giao kèo giữa image và khâu deploy**
+
+| Image | Phải có |
+|---|---|
+| Backend | Cổng 5000; `/health`, `/version`, `/db-health`; đọc `DB_*` từ biến môi trường; lệnh `migrate` chạy lại nhiều lần được |
+| Frontend | Cổng 80; `/version.json` |
+
+App hiện tại thêm file `apps/backend/migrate`, bên trong gọi Alembic. Ansible không còn biết Alembic là gì.
+
+**Rút máy khỏi LB**
+- Tách danh sách máy trong cấu hình Nginx của LB ra file riêng `upstreams.conf`. Máy đang bị rút có thêm chữ `down`.
+- Đổi file trên cả hai LB, `nginx -t`, reload, rồi chờ tới khi máy đó không còn kết nối nào ở cổng ứng dụng, tối đa 30 giây. Quá hạn thì dừng, chưa đụng container.
+- Máy mới không khỏe thì ở lại trạng thái `down`. `rollback` thay lại bản cũ rồi mới đưa vào.
+- 04 đang có cách chờ riêng viết trong YAML; PR 12 chuyển sang dùng phần này.
+
+**Schema**
+- Không tự hạ schema. Migration lỗi thì dừng, app cũ vẫn chạy.
+- Quay lui chỉ đổi image, nên app cũ phải chạy được với schema mới: thêm trước, xóa ở bản sau.
+- PR có thêm test: build backend của branch đích, migrate bằng image mới, rồi chạy test CRUD bằng image **cũ**.
+- Test này thay cho `validate-historical-v1`, vốn ghim cứng vào một commit. Bỏ `demo_release.py` và các bản lưu v1/v2: không workflow nào đọc chúng nữa, chỉ có 05 ghi.
+
+**Sửa 01 và 02, commit riêng**
+- 01 không ghi đè `app-release.json`. Chưa có file thì role tự dùng bản mẫu.
+- 02 xóa `app-release.json` cùng lúc với capacity, sau khi hai state đã trống.
+
+**Ngoài phạm vi:** chỉ deploy phần có thay đổi (backend hoặc frontend). Cần theo dõi version riêng cho từng phần, chưa đáng thêm.
+
+**File**
+
+| Thêm | Sửa | Xóa |
+|---|---|---|
+| Role `app_image` (tải image dùng chung) | `05-app-deploy.yml`, `01`, `02` | `09-migrate-crud.yml` |
+| Playbook `deploy/migrate.yml`, `deploy/release.yml`, `checks/release.yml` | Role `backend`, `frontend`, `loadbalancer` | `demo_release.py` và phần test của nó |
+| `apps/backend/migrate` | `apps/backend/app.py`: bỏ `db_primary` | |
+| `tests/rolling_release/` | `smoke_crud.sh`, `clear_capacity.py` | |
+
+`03-setup-backend.yml` và `04-setup-frontend.yml` giữ lại vì 03 và 04 còn gọi; xóa ở PR 12.
+
+**Test**
+
+| Tình huống | Ở đâu |
+|---|---|
+| App cũ chạy với schema mới; `migrate` chạy hai lần | CI, PostgreSQL trong container |
+| Gửi request chậm liên tục, có `POST`, trong lúc thay từng backend: 0 lỗi | CI, Nginx và hai backend trong container |
+| Image lỗi: dừng ở máy đầu tiên, máy đó không nhận request, quay lui xong mọi máy về bản cũ | CI |
+| Chưa có bản phát hành trước: quay lui về bản mẫu | CI |
+| Deploy lần hai cùng commit: container không bị tạo lại | Lab L3 |
+| Đếm lỗi nhìn từ VIP trong lúc deploy; deploy bản lỗi để thử quay lui | Lab L3 |
+| Chạy lại 01 sau 05: app giữ nguyên bản đang chạy | Lab L3 |
+
+**Thứ tự commit:** tách role `app_image` → rút máy khỏi LB → `migrate` → workflow và quay lui → sửa 01, 02 → bỏ `db_primary` → tài liệu.
+
+**Tiêu chí xong:** CI xanh; trên lab, deploy không có request lỗi, deploy bản lỗi thì tự về bản cũ và workflow đỏ, 01 chạy lại không đổi app.
 
 ### PR 11: Workflow 03
 
