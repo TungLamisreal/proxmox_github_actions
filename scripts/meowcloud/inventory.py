@@ -25,5 +25,9 @@ def render(cluster, backend_count, frontend_count):
     return "\n".join("\n".join([f"[{name}]", *lines, ""]) for name, lines in sections.items())
 
 
+def host_name(prefix, index):
+    return f"{prefix}-0{index + 1}"
+
+
 def _hosts(cluster, group, prefix, count):
-    return [f"{prefix}-0{index + 1} ansible_host={address(cluster, group, index)}" for index in range(count)]
+    return [f"{host_name(prefix, index)} ansible_host={address(cluster, group, index)}" for index in range(count)]
