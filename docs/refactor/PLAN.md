@@ -79,7 +79,7 @@
 | | 7 | **Workflow 02** → lab L1 | Xong (PR 58) |
 | | 8 | Workflow 01, phần phụ | Xong (PR 61) |
 | Database | 9 | **Workflow 06** → lab L2 | Xong (PR 62, 63) |
-| Ứng dụng | 10 | **Workflow 05** → lab L3 | Code xong, chờ CI và chạy thật |
+| Ứng dụng | 10 | **Workflow 05** → lab L3 | Xong (PR 65) |
 | Autoscale | 11 | **Workflow 03** | Chưa làm |
 | | 12 | **Workflow 04** → lab L4 | Chưa làm |
 | | 13 | **Webhook** → lab L5 | Chưa làm |
@@ -520,7 +520,7 @@ Lần chạy 01 cuối cũng áp dụng PR 64: Prometheus đọc `node_exporter`
 
 ### PR 10: Workflow 05, deploy ứng dụng
 
-**Trạng thái:** code xong ngày 2026-12-28, chờ CI và lab L3.
+**Trạng thái:** xong, đã chạy lab L3 ngày 2026-12-27 (giờ UTC).
 
 **Lý do**
 
@@ -626,6 +626,24 @@ App hiện tại thêm file `apps/backend/migrate`, bên trong gọi Alembic. An
 **Thứ tự commit:** tách role `app_image` → rút máy khỏi LB → `migrate` → workflow và quay lui → sửa 01, 02 → bỏ `db_primary` → tài liệu.
 
 **Tiêu chí xong:** CI xanh; trên lab, deploy không có request lỗi, deploy bản lỗi thì tự về bản cũ và workflow đỏ, 01 chạy lại không đổi app.
+
+**Kết quả lab L3, ngày 2026-12-27**
+
+| Bước | Run | Kết quả |
+|---|---|---|
+| 05 từ `rebuild` | 52170679393 | Xanh, khoảng 6 phút 30 giây. Thay 6 máy trong khoảng 4 phút |
+| 01 chạy lại | 52172372507 | Xanh. 6 container app giữ nguyên ID, bản đang chạy không đổi |
+| 05 từ `lab-broken-release` | 52174153839 | Đỏ đúng ý. Dừng ở backend-01, `rollback` xanh, `summary` đỏ |
+
+| Đo qua VIP | Request | Lỗi |
+|---|---|---|
+| Deploy bản tốt | 17.179 request đọc | 0 |
+| Deploy bản hỏng và quay lui | 9.570 đọc, 5.437 ghi | 0; cả 5.437 dòng có trong database, đã xóa sau khi đo |
+
+- Bản hỏng chạy được trong CI nhưng tự thoát trên máy tên `backend-*`. Trong lúc thử, VIP không trả lời lần nào từ bản hỏng; backend-02 và backend-03 không bị thay container.
+- Job `deploy` mất 5 phút 30 giây mới báo hỏng. Mỗi lần healthcheck chờ tới 30 giây (mặc định của module `uri`), thử 8 lần. Đã đặt `timeout: 5`; chưa đo lại trên máy thật.
+
+**Chưa kiểm chứng:** quay lui khi job hết giờ; request lỗi nếu không rút máy (chưa đo cách cũ để so).
 
 ### PR 11: Workflow 03
 
