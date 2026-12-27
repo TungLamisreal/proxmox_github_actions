@@ -8,8 +8,9 @@ resource "proxmox_virtual_environment_vm" "database" {
 
   vm_id = local.cluster.groups.database.first_vmid + count.index
 
-  on_boot = false
-  started = true
+  on_boot             = false
+  started             = true
+  reboot_after_update = false
 
   lifecycle {
     ignore_changes = [node_name, clone]
@@ -34,7 +35,7 @@ resource "proxmox_virtual_environment_vm" "database" {
 
   memory {
     dedicated = 2048
-    floating  = 0
+    floating  = 1536
   }
 
   scsi_hardware = "virtio-scsi-single"
