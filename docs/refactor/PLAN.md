@@ -734,8 +734,19 @@ Ba node là máy ảo trên cùng một máy tính, dùng chung CPU và SSD. Ch�
 |---|---|---|
 | `scripts/meowcloud/scaling.py`: `machines_needed()`; `scripts/meowcloud/placement.py`: `choose_nodes()` | Viết lại `03`, `select_best_node.py`; thêm `memory_request_mb` và ngưỡng scale vào `cluster.json` | Test so chuỗi của `03`, thay bằng test hành vi |
 
+**Những nơi phải biết máy mới**
+
+| Nơi | Thêm máy | Bớt máy |
+|---|---|---|
+| Nginx trên cả hai LB | Sau khi máy qua healthcheck | Trước tiên, rồi chờ hết request |
+| Prometheus | Sau khi máy qua healthcheck; thiếu thì tính sai tải | Sau khi rút khỏi LB |
+| Database | Không cần: `pg_hba` cho cả dải `192.168.150.0/24` | Không cần |
+| Nginx trong container frontend | Không cần sau khi bỏ khối `/api/` | Không cần |
+
+Nginx trong container frontend cũng giữ danh sách backend, nhưng LB đã gửi `/api/` thẳng tới backend. Đề xuất bỏ khối này bằng một commit riêng, để thêm backend không phải sửa mọi frontend.
+
 **Input của `03`:** `backend` và `frontend` là số máy đích; `check_load` (vòng lặp đặt `true`, chạy tay mặc định `false`).
-**Luồng:** `create` ghi capacity đề xuất vào file tạm và chạy luật `scale-out` → `configure` chỉ cài máy mới, rồi cập nhật LB và Prometheus → `verify`, đạt thì mới ghi capacity chính.
+**Luồng:** `create` ghi capacity đề xuất vào file tạm và chạy luật `scale-out` → `configure` cài máy mới và kiểm tra ngay trên máy đó, đạt thì mới thêm vào LB và Prometheus → `verify` kiểm tra qua LB và VIP, đạt thì mới ghi capacity chính.
 **Bù trừ (`cleanup`):** lưu chẩn đoán không chứa secret → sinh inventory từ capacity cũ → cập nhật LB và Prometheus → apply root `app` bằng capacity cũ với luật `scale-in` và đúng danh sách VMID vừa tạo → kiểm tra pool cũ và VIP. Workflow vẫn đỏ.
 **Test:** lỗi trước apply (không có gì để dọn), giữa apply (fail-closed), sau apply (bù trừ), ghi capacity lỗi (bù trừ), bù trừ lỗi (đỏ, có hướng dẫn); tải giảm trước khi tạo thì không tạo; các mẫu tải và cách chọn node trong hai bảng trên.
 
