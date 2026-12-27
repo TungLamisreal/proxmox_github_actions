@@ -11,6 +11,7 @@ export PATH="$here:$PATH"
 finish() {
   status=$?
   if ((status)); then
+    sed -n 's/^fatal: /::error::/p' "$work"/*.log 2>/dev/null || true
     for name in $(docker ps --all --quiet --filter "network=$network"); do
       docker inspect --format '=== {{.Name}} {{.State.Status}}' "$name"
       docker logs --tail 60 "$name" 2>&1
