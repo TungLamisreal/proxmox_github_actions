@@ -22,7 +22,7 @@ Giữ tên file workflow `00`–`06`: GitHub chỉ cho chạy `workflow_dispatch
 - Được xóa và dựng lại lab; dữ liệu DB là dữ liệu demo.
 - Scale-out lỗi sau apply thành công: tự xóa đúng máy vừa tạo, workflow vẫn đỏ.
 - Trần pool 5 backend + 5 frontend.
-- Giữ `validate-historical-v1`, demo v1/v2. Workflow 06 dựng cụm Patroni từ ổ trống thay vì chuyển đổi PostgreSQL có sẵn.
+- Bỏ `validate-historical-v1` và bản lưu demo v1/v2; PR test app cũ với schema mới. Workflow 06 dựng cụm Patroni từ ổ trống thay vì chuyển đổi PostgreSQL có sẵn.
 - Codebase và `README.md` dùng tiếng Anh; tài liệu nội bộ dùng tiếng Việt.
 
 **Không làm:** thêm tool mới, đổi kiến trúc Patroni/etcd, tự rollback PGDATA hay Terraform.
@@ -121,7 +121,7 @@ Những phụ thuộc vẫn giữ: 06 cần DB do 01 tạo; 05, 03 và 04 cần 
 |---|---|
 | `platform.tfstate`, `app.tfstate` | Terraform |
 | `autoscale.tfvars.json` (capacity) | 01 khởi tạo; 03, 04 cập nhật; 02 xóa |
-| `app-release*.json` | 01 bản baseline, 05 |
+| `app-release.json` | 05 ghi, 02 xóa; chưa có file thì role dùng image có sẵn trong template |
 | `meowcrud.json` | 06 |
 
 **Capacity là số máy đã được xác nhận chạy tốt**, nên 03 chỉ ghi sau khi healthcheck đạt. Nếu lỗi trước đó, file vẫn giữ số cũ và `compensate` chỉ cần đưa hạ tầng về đúng số đó.
@@ -178,8 +178,8 @@ README.md
 02: guard → app → platform → verify → summary
 06: preflight → etcd → patroni → proxy → application-database → verify → summary
                └────────── job nào lỗi ──→ diagnose (chỉ đọc)
-05: validate → build → migrate → deploy → verify → publish → summary
-                                    └─ lỗi ─→ rollback ─────┘
+05: build → migrate → deploy → verify → summary
+                         └─ lỗi ─→ rollback ─┘
 03: admit → provision → configure → healthcheck → summary
                 └────────── lỗi sau apply ──→ compensate ─┘
 04: admit → drain → destroy → verify → summary
@@ -217,8 +217,9 @@ Sau 01, `/` là trang mặc định của Nginx. Giao diện MeowCloud chỉ có
 | 06 patroni | Ổ dữ liệu, container Patroni | Ổ có dữ liệu lạ, DB không lên | Dấu sở hữu trên ổ, `/readiness` | Fail-closed, không xóa dữ liệu, tự chạy `diagnose` | Thủ công |
 | 06 proxy | HAProxy trên hai LB | Cấu hình sai | `haproxy -c` trước khi thay file | Fail-closed, giữ cấu hình cũ | Thủ công |
 | 06 application-database | User, database, `meowcrud.json` | SQL lỗi giữa chừng | Mã lỗi `psql`, `initialized: false` | Fail-closed; chạy lại dùng đúng mật khẩu đã lưu | Thủ công |
-| 05 migrate | Schema DB | Migration lỗi | Exit code, revision Alembic | Fail-closed, forward-fix | Thủ công |
-| 05 deploy | Container ứng dụng | Rollout hoặc smoke lỗi | Digest đang chạy, smoke qua VIP | Rollback theo digest rồi kiểm tra lại | Tự động |
+| 05 migrate | Schema DB | Migration lỗi | Mã lỗi của lệnh `migrate` | Fail-closed, forward-fix | Thủ công |
+| 05 deploy, verify | Container ứng dụng, upstream của LB | Máy không khỏe, VIP trả sai version | Healthcheck từng máy, image đang chạy, VIP | Rollback về `app-release.json` rồi kiểm tra lại; workflow vẫn đỏ | Tự động |
+| 05 rollback | Như trên | Bản cũ cũng không khỏe | Cùng playbook kiểm tra | Fail-closed, máy lỗi ở lại trạng thái `down` | Thủ công |
 | 03 provision | LXC mới | Apply dở dang | `attempted` và không `applied` | Fail-closed; lần sau gate chặn vì state lệch capacity | Thủ công |
 | 03 configure, healthcheck | LXC mới, upstream LB, target Prometheus | Cài đặt lỗi, máy không khỏe | Healthcheck 3 lớp | Bù trừ: lưu chẩn đoán, gỡ khỏi LB và Prometheus, xóa đúng VMID vừa tạo, kiểm tra pool cũ | Tự động |
 | 03 compensate | Như trên | Plan xóa sai máy | Gate so danh sách VMID chính xác | Fail-closed | Thủ công |

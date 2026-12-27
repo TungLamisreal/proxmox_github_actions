@@ -79,7 +79,7 @@
 | | 7 | **Workflow 02** → lab L1 | Xong (PR 58) |
 | | 8 | Workflow 01, phần phụ | Xong (PR 61) |
 | Database | 9 | **Workflow 06** → lab L2 | Xong (PR 62, 63) |
-| Ứng dụng | 10 | **Workflow 05** → lab L3 | Chưa làm |
+| Ứng dụng | 10 | **Workflow 05** → lab L3 | Code xong, chờ CI và chạy thật |
 | Autoscale | 11 | **Workflow 03** | Chưa làm |
 | | 12 | **Workflow 04** → lab L4 | Chưa làm |
 | | 13 | **Webhook** → lab L5 | Chưa làm |
@@ -520,7 +520,7 @@ Lần chạy 01 cuối cũng áp dụng PR 64: Prometheus đọc `node_exporter`
 
 ### PR 10: Workflow 05, deploy ứng dụng
 
-**Trạng thái:** thiết kế, chờ duyệt.
+**Trạng thái:** code xong ngày 2026-12-28, chờ CI và lab L3.
 
 **Lý do**
 
@@ -568,10 +568,11 @@ main hoặc chạy tay:    build → migrate → deploy → verify ────�
 App hiện tại thêm file `apps/backend/migrate`, bên trong gọi Alembic. Ansible không còn biết Alembic là gì.
 
 **Rút máy khỏi LB**
-- Tách danh sách máy trong cấu hình Nginx của LB ra file riêng `upstreams.conf`. Máy đang bị rút có thêm chữ `down`.
-- Đổi file trên cả hai LB, `nginx -t`, reload, rồi chờ tới khi máy đó không còn kết nối nào ở cổng ứng dụng, tối đa 30 giây. Quá hạn thì dừng, chưa đụng container.
+- Thêm chữ `down` vào đúng dòng của máy đó trong `loadbalancer.conf`, không ghi lại cả file. Nhờ vậy khi `rollback` bắt đầu từ máy đầu tiên, máy đang hỏng vẫn ở trạng thái `down`.
+- Đổi trên cả hai LB, `nginx -t`, reload, rồi chờ tới khi LB không còn kết nối nào tới máy đó, tối đa 30 giây. Quá hạn thì dừng, chưa đụng container.
+- Đếm kết nối trên LB, không đếm trên máy ứng dụng. Đo ngày 2026-12-28: LB thấy 1 kết nối tới mỗi frontend, còn `ss` trên frontend ra 0 vì Docker chuyển tiếp cổng.
 - Máy mới không khỏe thì ở lại trạng thái `down`. `rollback` thay lại bản cũ rồi mới đưa vào.
-- 04 đang có cách chờ riêng viết trong YAML; PR 12 chuyển sang dùng phần này.
+- 04 đang đếm trên máy ứng dụng nên bước chờ của nó không có tác dụng; PR 12 chuyển sang dùng phần này.
 
 **Schema**
 - Không tự hạ schema. Migration lỗi thì dừng, app cũ vẫn chạy.
@@ -592,7 +593,7 @@ App hiện tại thêm file `apps/backend/migrate`, bên trong gọi Alembic. An
 | Role `app_image` (tải image dùng chung) | `05-app-deploy.yml`, `01`, `02` | `09-migrate-crud.yml` |
 | Playbook `deploy/migrate.yml`, `deploy/release.yml`, `checks/release.yml` | Role `backend`, `frontend`, `loadbalancer` | `demo_release.py` và phần test của nó |
 | `apps/backend/migrate` | `apps/backend/app.py`: bỏ `db_primary` | |
-| `tests/rolling_release/` | `smoke_crud.sh`, `clear_capacity.py` | |
+| `tests/rolling_release/`, `check_release.py` | `smoke_crud.sh`, `set_app_release.py`; `clear_capacity.py` đổi tên thành `clear_cluster_state.py` | |
 
 `03-setup-backend.yml` và `04-setup-frontend.yml` giữ lại vì 03 và 04 còn gọi; xóa ở PR 12.
 
@@ -607,6 +608,20 @@ App hiện tại thêm file `apps/backend/migrate`, bên trong gọi Alembic. An
 | Deploy lần hai cùng commit: container không bị tạo lại | Lab L3 |
 | Đếm lỗi nhìn từ VIP trong lúc deploy; deploy bản lỗi để thử quay lui | Lab L3 |
 | Chạy lại 01 sau 05: app giữ nguyên bản đang chạy | Lab L3 |
+
+**Chọn bản để deploy:** biến môi trường `APP_RELEASE` chứa JSON của bản mới. Không có biến thì role dùng `app-release.json`, chưa có file thì dùng image trong template. `deploy` và `rollback` vì vậy chạy cùng một lệnh.
+
+**Assertion cũ → test mới**
+
+| Test cũ | Test mới |
+|---|---|
+| `test_atomic_manifest_written_with_immutable_images`, `test_invalid_reference_…` | `test_pinned_release_is_recorded`, `test_invalid_release_keeps_the_previous_one` |
+| `DemoReleaseReplayTests` (4 test) | Bỏ cùng `demo_release.py`; phần dùng image trong template kiểm tra ở `tests/rolling_release` |
+| Kiểm tra JavaScript trong YAML | `test_frontend_script_is_valid_javascript` |
+| `alembic current` báo `(head)` | `migrate` chạy hai lần và trả về 0, rồi test CRUD |
+| `validate-historical-v1` | Step "Test the previous backend on the new schema" |
+
+**Trước lab L3:** chạy lại 01 không bắt buộc; `loadbalancer.conf` hiện có trên hai LB dùng được ngay.
 
 **Thứ tự commit:** tách role `app_image` → rút máy khỏi LB → `migrate` → workflow và quay lui → sửa 01, 02 → bỏ `db_primary` → tài liệu.
 
