@@ -149,10 +149,25 @@ jobs:
       - run: ansible-galaxy collection install --no-deps -r ansible/requirements.yml
       - run: bash tests/database_cluster/run.sh
 
+  rolling-release:
+    name: "Rolling release and rollback"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - run: python -m pip install -r requirements-dev.txt
+      - run: ansible-galaxy collection install --no-deps -r ansible/requirements.yml
+      - run: bash tests/rolling_release/run.sh
+
   summary:
     name: "CI summary"
     if: always()
-    needs: [unit, terraform, terraform-apply, ansible, lint, database-cluster]
+    needs: [unit, terraform, terraform-apply, ansible, lint, database-cluster, rolling-release]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
@@ -162,4 +177,4 @@ jobs:
           RESULTS: ${{ toJSON(needs) }}
         run: >-
           python3 scripts/workflow_summary.py --results "$RESULTS"
-          --required unit terraform terraform-apply ansible lint database-cluster
+          --required unit terraform terraform-apply ansible lint database-cluster rolling-release

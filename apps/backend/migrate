@@ -1,0 +1,2 @@
+#!/bin/sh
+exec alembic -c /app/alembic.ini upgrade head

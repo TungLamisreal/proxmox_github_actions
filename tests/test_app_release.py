@@ -1,125 +1,97 @@
+import http.server
 import json
-import pathlib
-import subprocess
-import sys
-import tempfile
-import unittest
+import threading
 
-SCRIPT = pathlib.Path(__file__).resolve().parents[1] / "scripts" / "set_app_release.py"
-DIGEST_A = "sha256:" + "a" * 64
-DIGEST_B = "sha256:" + "b" * 64
-BACKEND = "ghcr.io/tunglamisreal/proxmox_github_actions/backend@" + DIGEST_A
-FRONTEND = "ghcr.io/tunglamisreal/proxmox_github_actions/frontend@" + DIGEST_B
+import pytest
 
+import check_release
+import set_app_release
 
-class ReleaseStateTests(unittest.TestCase):
-    def test_atomic_manifest_written_with_immutable_images(self):
-        with tempfile.TemporaryDirectory() as d:
-            state = pathlib.Path(d) / "app-release.json"
-            subprocess.run([
-                sys.executable, str(SCRIPT),
-                "--state", str(state),
-                "--backend", BACKEND,
-                "--frontend", FRONTEND,
-                "--version", "c" * 40,
-            ], check=True)
-            data = json.loads(state.read_text())
-            self.assertEqual(data["backend_image"], BACKEND)
-            self.assertEqual(data["frontend_image"], FRONTEND)
-            self.assertEqual(data["version"], "c" * 40)
-            self.assertEqual(state.stat().st_mode & 0o777, 0o600)
-
-    def test_invalid_reference_does_not_overwrite_previous_release(self):
-        with tempfile.TemporaryDirectory() as d:
-            state = pathlib.Path(d) / "app-release.json"
-            state.write_text('{"version":"old"}\n')
-            result = subprocess.run([
-                sys.executable, str(SCRIPT),
-                "--state", str(state),
-                "--backend", "ghcr.io/example/backend:latest",
-                "--frontend", FRONTEND,
-                "--version", "c" * 40,
-            ], capture_output=True, text=True)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertEqual(json.loads(state.read_text())["version"], "old")
+BACKEND = "ghcr.io/owner/project/backend@sha256:" + "a" * 64
+FRONTEND = "ghcr.io/owner/project/frontend@sha256:" + "b" * 64
+RELEASE = {"backend_image": BACKEND, "frontend_image": FRONTEND, "version": "c" * 40}
 
 
-
-DEMO_SCRIPT = pathlib.Path(__file__).resolve().parents[1] / "scripts" / "demo_release.py"
-V1_SHA = "cd32cd5031cc37096fc64d0507d9328ae2329f32"
-
-
-class DemoReleaseReplayTests(unittest.TestCase):
-    def run_demo(self, directory, action, target, *extra):
-        return subprocess.run(
-            [sys.executable, str(DEMO_SCRIPT), action, "--state-dir", str(directory),
-             "--target", target, *extra], capture_output=True, text=True)
-
-    def test_baseline_only_publishes_after_explicit_confirmation(self):
-        with tempfile.TemporaryDirectory() as d:
-            directory = pathlib.Path(d)
-            current = directory / "app-release.json"
-            current.write_text('{"version":"untouched"}')
-            preview = self.run_demo(directory, "resolve", "baseline")
-            self.assertEqual(preview.returncode, 0, preview.stderr)
-            self.assertEqual(json.loads(preview.stdout)["frontend_image"], "nginx:alpine")
-            denied = self.run_demo(directory, "publish", "baseline")
-            self.assertNotEqual(denied.returncode, 0)
-            self.assertEqual(json.loads(current.read_text())["version"], "untouched")
-            applied = self.run_demo(directory, "publish", "baseline", "--confirm", "PUBLISH-VERIFIED-RELEASE")
-            self.assertEqual(applied.returncode, 0, applied.stderr)
-            self.assertEqual(json.loads(current.read_text())["backend_image"], "meow-backend:latest")
-            self.assertEqual(current.stat().st_mode & 0o777, 0o600)
-
-    def test_v1_v2_pinned_release_selection_and_publish(self):
-        with tempfile.TemporaryDirectory() as d:
-            directory = pathlib.Path(d)
-            for label, version in (("v1", V1_SHA), ("v2", "f" * 40)):
-                manifest = {"backend_image": BACKEND, "frontend_image": FRONTEND,
-                            "version": version}
-                (directory / ("app-release-" + label + ".json")).write_text(json.dumps(manifest))
-                result = self.run_demo(directory, "resolve", label)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(json.loads(result.stdout), manifest)
-                applied = self.run_demo(directory, "publish", label, "--confirm", "PUBLISH-VERIFIED-RELEASE")
-                self.assertEqual(applied.returncode, 0, applied.stderr)
-                self.assertEqual(json.loads((directory / "app-release.json").read_text()), manifest)
-
-    def test_checkpoint_only_accepts_matching_verified_release(self):
-        with tempfile.TemporaryDirectory() as d:
-            directory = pathlib.Path(d)
-            current = directory / "app-release.json"
-            live = {"backend_image": BACKEND, "frontend_image": FRONTEND,
-                    "version": "f" * 40}
-            current.write_text(json.dumps(live))
-            denied = self.run_demo(directory, "checkpoint", "v1")
-            self.assertNotEqual(denied.returncode, 0)
-            self.assertFalse((directory / "app-release-v1.json").exists())
-            ok = self.run_demo(directory, "checkpoint", "v2")
-            self.assertEqual(ok.returncode, 0, ok.stderr)
-            snapshot = directory / "app-release-v2.json"
-            self.assertEqual(json.loads(snapshot.read_text()), live)
-            self.assertEqual(snapshot.stat().st_mode & 0o777, 0o600)
-            self.assertEqual(json.loads(current.read_text()), live)
-
-    def test_invalid_v1_digest_or_sha_cannot_publish(self):
-        with tempfile.TemporaryDirectory() as d:
-            directory = pathlib.Path(d)
-            current = directory / "app-release.json"
-            current.write_text('{"version":"unchanged"}')
-            bad = {"backend_image": BACKEND.replace("@sha256:", ":latest-sha256:"),
-                   "frontend_image": FRONTEND, "version": V1_SHA}
-            v1 = directory / "app-release-v1.json"
-            v1.write_text(json.dumps(bad))
-            denied = self.run_demo(directory, "publish", "v1", "--confirm", "PUBLISH-VERIFIED-RELEASE")
-            self.assertNotEqual(denied.returncode, 0)
-            self.assertEqual(json.loads(current.read_text())["version"], "unchanged")
-            bad["backend_image"] = BACKEND
-            bad["version"] = "c" * 40
-            v1.write_text(json.dumps(bad))
-            denied = self.run_demo(directory, "resolve", "v1")
-            self.assertNotEqual(denied.returncode, 0)
+def record(monkeypatch, path, release):
+    monkeypatch.setenv("APP_RELEASE", release if isinstance(release, str) else json.dumps(release))
+    monkeypatch.setattr("sys.argv", ["set_app_release.py", "--state", str(path)])
+    set_app_release.main()
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_pinned_release_is_recorded(tmp_path, monkeypatch):
+    path = tmp_path / "app-release.json"
+    record(monkeypatch, path, RELEASE)
+    assert json.loads(path.read_text()) == RELEASE
+
+
+@pytest.mark.parametrize("release", [
+    "", "[]", {**RELEASE, "backend_image": "ghcr.io/owner/project/backend:latest"},
+    {**RELEASE, "backend_image": FRONTEND}, {**RELEASE, "version": "main"},
+    {"version": "c" * 40}, {**RELEASE, "extra": "value"}])
+def test_invalid_release_keeps_the_previous_one(tmp_path, monkeypatch, release):
+    path = tmp_path / "app-release.json"
+    path.write_text('{"version": "old"}')
+    with pytest.raises(SystemExit):
+        record(monkeypatch, path, release)
+    assert json.loads(path.read_text()) == {"version": "old"}
+
+
+@pytest.fixture
+def site(tmp_path, monkeypatch):
+    pages = {"/": "page", "/api/health": '{"status": "UP"}'}
+    requested = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            requested.append(self.path)
+            allowed = self.path != "/api/stats" or self.headers["X-Demo-Token"] == "token"
+            self.send_response(200 if self.path in pages and allowed else 503)
+            self.end_headers()
+            self.wfile.write(pages.get(self.path, "").encode())
+
+        def log_message(self, *_):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setattr(check_release, "load_cluster", lambda: {"network": {"vip": f"127.0.0.1:{server.server_port}"}})
+    monkeypatch.setattr("sys.argv", ["check_release.py", "--state-directory", str(tmp_path), "--attempts", "2", "--delay", "0"])
+    monkeypatch.delenv("APP_RELEASE", raising=False)
+    (tmp_path / "meowcrud.json").write_text('{"demo_token": "token"}')
+    yield pages, requested, tmp_path
+    server.shutdown()
+
+
+def serve_release(pages, version):
+    version = json.dumps({"version": version})
+    pages.update({"/version.json": version, "/api/version": version, "/api/db-health": '{"status": "UP"}', "/api/stats": '{"categories": 3}'})
+
+
+def test_images_from_the_template_need_no_database(site):
+    pages, requested, _ = site
+    check_release.main()
+    assert requested == ["/", "/api/health"]
+
+
+def test_recorded_release_is_checked_unless_another_one_is_selected(site, monkeypatch):
+    pages, _, state = site
+    (state / "app-release.json").write_text(json.dumps(RELEASE))
+    serve_release(pages, RELEASE["version"])
+    check_release.main()
+    monkeypatch.setenv("APP_RELEASE", json.dumps({**RELEASE, "version": "d" * 40}))
+    with pytest.raises(SystemExit):
+        check_release.main()
+
+
+@pytest.mark.parametrize("path, page", [
+    ("/", ""), ("/api/health", '{"status": "DOWN"}'), ("/version.json", '{"version": "old"}'), ("/api/version", "not json"),
+    ("/api/db-health", '{"status": "DOWN"}'), ("/api/stats", '{"categories": 0}')])
+def test_any_unhealthy_answer_fails_the_check(site, capsys, path, page):
+    pages, requested, state = site
+    (state / "app-release.json").write_text(json.dumps(RELEASE))
+    serve_release(pages, RELEASE["version"])
+    pages[path] = page
+    with pytest.raises(SystemExit):
+        check_release.main()
+    assert f"::error::Failed: {path}\n" in capsys.readouterr().out
+    assert requested.count(path) == 2

@@ -31,7 +31,7 @@ Historical documents contain old options and staged deployment assumptions. **Do
 ## Retired material
 
 - `00R - Resume DB Golden Images` and `05R - Replay App Release` workflow files were removed on 2026-11-14. Their historical commits remain available in Git history, but they are not runnable Actions workflows.
-- The retired 05R click-by-click document was removed to avoid directing operators to a nonexistent GitHub Actions workflow. `scripts/demo_release.py` must remain: workflows 01 and 05 still call it.
+- The retired 05R click-by-click document was removed to avoid directing operators to a nonexistent GitHub Actions workflow.
 
 ## Safety boundaries
 

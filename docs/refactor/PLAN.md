@@ -78,8 +78,8 @@
 | | 6 | **Workflow 01, lõi** | Xong (PR 57) |
 | | 7 | **Workflow 02** → lab L1 | Xong (PR 58) |
 | | 8 | Workflow 01, phần phụ | Xong (PR 61) |
-| Database | 9 | **Workflow 06** → lab L2 | Code xong, chờ CI và chạy thật |
-| Ứng dụng | 10 | **Workflow 05** → lab L3 | Chưa làm |
+| Database | 9 | **Workflow 06** → lab L2 | Xong (PR 62, 63) |
+| Ứng dụng | 10 | **Workflow 05** → lab L3 | Code xong, chờ CI và chạy thật |
 | Autoscale | 11 | **Workflow 03** | Chưa làm |
 | | 12 | **Workflow 04** → lab L4 | Chưa làm |
 | | 13 | **Webhook** → lab L5 | Chưa làm |
@@ -416,7 +416,9 @@ verify:    VIP → định danh, dịch vụ từng máy → ghi capacity
 
 **Kết quả trên máy thật:** 01 chạy lần đầu khoảng 17 phút (run 52018788170), lần hai 5 phút 31 giây (run 52021291253) và không khởi động lại dịch vụ hay container nào. Domain công khai và VIP trả 200, 3 tunnel đều nối, mọi target Prometheus đều up, HA có 5 dịch vụ `ignored`.
 
-**Chưa kiểm chứng:** 02 gỡ đăng ký HA mới; log của node Proxmox vào Loki (chưa có gói tin nào bị ghi log).
+**Đã kiểm chứng sau:** 02 gỡ đăng ký HA mới trên máy thật (run 52139016225).
+
+**Chưa kiểm chứng:** log của node Proxmox vào Loki (chưa có gói tin nào bị ghi log).
 **Test chập chờn cần xử lý:** bước kiểm tra dashboard bằng browser trong `grafana-ci` lúc đỏ lúc xanh. Run 43712605063 (tháng 11) và 51962090446 đỏ; run 51961763357 xanh dù code dashboard không đổi. Log của lần đỏ báo `frontend-05 outside 820px viewport`. Nghi vấn, chưa đo: Grafana xếp chồng các bảng khi vùng nội dung hẹp hơn 768px, và cửa sổ 820px trừ thanh bên thì sát ngưỡng đó. Bước tiếp: in chiều rộng thật và vị trí hai bảng, chụp màn hình khi lỗi, rồi mới sửa.
 
 **Sửa sau, PR riêng:** `node_exporter` được đọc mỗi 15 giây thay vì 5 giây. Đo ngày 2026-12-27: mỗi lần đọc trả khoảng 170 KB và tốn khoảng 1,4% một nhân trên máy app, trong khi không rule hay dashboard nào dùng nó. `lxc_exporter` giữ 5 giây vì rule scale và Grafana dùng nó.
@@ -465,7 +467,7 @@ verify:    VIP → định danh, dịch vụ từng máy → ghi capacity
 
 **Test cụm thật trong CI (`tests/database_cluster/run.sh`):** 3 etcd, 2 Patroni, HAProxy chạy bằng container, dùng template thật của role. Tắt cứng db-01, đợi db-02 nhận ghi, kiểm tra không mất dòng đã ghi, rồi cho db-01 quay lại làm replica.
 
-**Chưa kiểm chứng:** các task cài đặt của role (apt, systemd, mount ổ, chuyển image) chưa chạy trên máy thật. Test cụm bằng container chỉ chạy được trên CI. Máy Windows đang tắt hypervisor để chạy VMware nên không thử trước được.
+**Trước lab L2:** các task cài đặt của role (apt, systemd, mount ổ, chuyển image) chưa chạy trên máy thật. Test cụm bằng container chỉ chạy được trên CI. Máy Windows đang tắt hypervisor để chạy VMware nên không thử trước được.
 
 **Lỗi khi chạy thật lần đầu (run 52141140924):** job `etcd` đứng ở bước cài gói trên db-01 và db-02. pfSense có rule tạo ngày 2026-11-06 chặn hai máy DB ra Internet; log ghi `block 192.168.150.71 → 1.1.1.1:53`, còn observer và LB ra được. CI không thấy vì container nào cũng có mạng.
 **Sửa:** giữ nguyên firewall. Observer tải hai gói etcd, runner chuyển sang máy DB, giống cách đang gửi image Patroni. Test CI cài gói trên hai container DB không có mạng, rồi chạy lần hai phải không đổi gì.
@@ -473,12 +475,157 @@ verify:    VIP → định danh, dịch vụ từng máy → ghi capacity
 
 **Tiêu chí xong:** từ `rebuild`, 02 → 01 → 06 `deploy` xanh; `deploy` lần hai không tạo lại container; `health` xanh; 01 chạy lại sau 06 vẫn xanh. Thử failover trên máy thật là bước riêng, bạn duyệt trước.
 
-### PR 10: Workflow 05
+**Kết quả lab L2, ngày 2026-12-27, branch `rebuild`**
 
-**Lý do:** vấn đề 8 trong DESIGN.md; `/health` còn trả `db_primary` cố định.
-**Đổi hành vi:** `rollback` thành job riêng, kiểm tra digest đang chạy và VIP; `/health` bỏ `db_primary`. Trường này chỉ thấy ở `apps/backend/app.py` và image baseline trong `packer/scripts/10-preload-web-images.sh`; image baseline sửa ở PR 15.
-**Tạm thời:** `migrate` và `deploy` nhận thêm lượt chạy tay từ `rebuild`. Gỡ trước merge cuối.
-**Test:** `tests/smoke_crud.sh` với PostgreSQL; rollback khi image lỗi; chưa có bản phát hành trước.
+| Bước | Run | Kết quả |
+|---|---|---|
+| 02 xóa hạ tầng cũ | 52139016225 | Xanh |
+| 01 dựng từ đầu | 52139738213 | Xanh, 34 phút; phần lớn là tải Grafana 482 MB |
+| 06 `deploy` | 52141140924 | Kẹt ở bước cài etcd, đã hủy; sửa ở PR 63 |
+| 06 `deploy` sau khi sửa | 52147555880 | Xanh, khoảng 8 phút. db-01 là leader, db-02 `streaming`, lag 0, etcd đủ 3 máy |
+| 06 `deploy` lần hai | 52148926006 | Xanh, khoảng 3 phút 30 giây. ID container Patroni và giờ khởi động của etcd, HAProxy không đổi |
+| 06 `health` | 52149599291 | Xanh, chỉ job kiểm tra chạy |
+| 01 sau 06 | 52149828661 | Xanh. Không máy nào khởi động lại, container app và Patroni giữ nguyên, db-01 vẫn là leader |
+
+Lần chạy 01 cuối cũng áp dụng PR 64: Prometheus đọc `node_exporter` mỗi 15 giây, `lxc_backends` và `lxc_frontends` mỗi 5 giây, mọi target `up`.
+
+**Failover trên máy thật, ngày 2026-12-27, dừng có trật tự bằng `docker stop` trên db-01**
+
+| Giờ UTC | Sự kiện |
+|---|---|
+| 18:16:57 | Bắt đầu dừng Patroni trên db-01 |
+| 18:16:59 | db-02 trả lời là máy chính; VIP `:5432` ngừng nhận kết nối |
+| 18:17:03 | VIP nhận kết nối lại, gián đoạn đo được 3,8 giây |
+| 18:17:38 → 18:17:44 | Bật lại db-01; nó tự thành bản sao, lag 0, sau khoảng 6 giây |
+
+- Cách đo: từ backend-01, mở kết nối PostgreSQL qua VIP mỗi 0,2 giây. Trên db-02 đã thử tạo bảng và ghi một dòng rồi `ROLLBACK`.
+- HAProxy cần hai lần kiểm tra đạt, cách nhau 2 giây, mới chuyển sang db-02; đây là phần lớn thời gian gián đoạn.
+- Sau lần thử, db-02 là máy chính, timeline 2.
+
+**Tắt đột ngột trên máy thật, ngày 2026-12-27, `docker kill` trên db-02 khi nó là máy chính**
+
+| Giờ UTC | Sự kiện |
+|---|---|
+| 19:03:17 | Giết container Patroni trên db-02 |
+| 19:03:19 | VIP `:5432` ngừng nhận kết nối |
+| 19:03:42 | Khóa leader hết hạn, db-01 lên làm máy chính, timeline 3 |
+| 19:03:46 | VIP nhận kết nối lại, gián đoạn đo được 27,3 giây |
+| 19:04:25 → 19:04:31 | Bật lại db-02; nó tự thành bản sao, lag 0 |
+
+- Trong 6 giây trước khi giết, một kết nối ghi liên tục vào WAL bằng `pg_logical_emit_message`, không tạo bảng. 57 lần ghi đã được xác nhận, không lần nào bị mất.
+- Kết quả này chỉ đúng cho tải nhẹ. Replication bất đồng bộ nên tải nặng vẫn có thể mất giao dịch cuối.
+- Sau lần thử, db-01 là máy chính.
+
+**Chưa kiểm chứng:** mất cả máy ảo hoặc cả node Proxmox; gián đoạn nhìn từ app, vì app trên lab còn là image mẫu chưa dùng DB.
+
+### PR 10: Workflow 05, deploy ứng dụng
+
+**Trạng thái:** code xong ngày 2026-12-28, chờ CI và lab L3.
+
+**Lý do**
+
+| Vấn đề trong code hiện tại | Hậu quả |
+|---|---|
+| Quay lui là một step trong job `deploy`, chạy xong không kiểm tra | Job hết giờ thì có thể không quay lui; quay lui hỏng cũng không biết |
+| Không rút máy khỏi Nginx trước khi thay container | Request `POST` đang xử lý có thể trả lỗi, vì LB không gửi lại request này |
+| `migrate`, `deploy` bị skip khi biến GitHub tắt, workflow vẫn xanh | Tưởng đã deploy |
+| Playbook và test gọi thẳng `alembic` | App viết bằng ngôn ngữ khác không deploy được |
+| Image được đẩy lên GHCR rồi mới test | GHCR có cả image hỏng |
+| 01 luôn ghi `app-release.json` về bản mẫu | Chạy lại 01 sau 05 làm mất bản app đang chạy |
+| Đoạn đăng nhập và tải image lặp ở role `backend`, `frontend` và playbook migration | Ba chỗ phải sửa giống nhau |
+
+**Sơ đồ job**
+
+```
+PR:                    build ─────────────────────────────────────────→ summary
+main hoặc chạy tay:    build → migrate → deploy → verify ─────────────→ summary
+                                            └─ một trong hai lỗi ─→ rollback ─┘
+```
+
+| Job | Việc làm | Xong khi |
+|---|---|---|
+| `build` | Build hai image, test với PostgreSQL thật, rồi mới đẩy lên GHCR. PR thì không đẩy | Có digest của hai image |
+| `migrate` | Kiểm tra database đã sẵn sàng, chạy lệnh `migrate` trong image mới, một lần, trên backend-01 | Lệnh trả về 0 |
+| `deploy` | Từng máy một: rút khỏi LB → chờ hết request dở → thay container → healthcheck → đưa lại vào LB | Mọi máy đã thay |
+| `verify` | Mọi máy chạy đúng digest và không máy nào còn bị rút; VIP trả đúng version, `/api/db-health` và `/api/stats` đạt. Đạt hết mới ghi `app-release.json` | File đã ghi |
+| `rollback` | Chạy lại đúng playbook deploy với bản trong `app-release.json`, rồi chạy lại đúng playbook kiểm tra | Bản cũ khỏe; workflow vẫn đỏ |
+| `summary` | Dùng `workflow_summary.py` | Đỏ nếu job bắt buộc không thành công |
+
+`migrate`, `deploy`, `verify`, `rollback` chạy trên CT120. `build` và `summary` chạy trên máy của GitHub, nên code từ PR không chạm tới CT120.
+
+**Khi nào deploy**
+- Push vào `main` có đổi `apps/**`: chỉ khi `MEOWCLOUD_APP_CICD_ENABLED=true`. Khi tắt, workflow in cảnh báo "không deploy".
+- Chạy tay: luôn deploy branch được chọn. Không cần đoạn cho phép riêng `rebuild` rồi gỡ sau.
+- Bỏ biến `MEOWCLOUD_CRUD_DEMO_ENABLED`: `app_database.py check` đã chặn khi chưa có database.
+
+**Giao kèo giữa image và khâu deploy**
+
+| Image | Phải có |
+|---|---|
+| Backend | Cổng 5000; `/health`, `/version`, `/db-health`; đọc `DB_*` từ biến môi trường; lệnh `migrate` chạy lại nhiều lần được |
+| Frontend | Cổng 80; `/version.json` |
+
+App hiện tại thêm file `apps/backend/migrate`, bên trong gọi Alembic. Ansible không còn biết Alembic là gì.
+
+**Rút máy khỏi LB**
+- Thêm chữ `down` vào đúng dòng của máy đó trong `loadbalancer.conf`, không ghi lại cả file. Nhờ vậy khi `rollback` bắt đầu từ máy đầu tiên, máy đang hỏng vẫn ở trạng thái `down`.
+- Đổi trên cả hai LB, `nginx -t`, reload, rồi chờ tới khi LB không còn kết nối nào tới máy đó, tối đa 30 giây. Quá hạn thì dừng, chưa đụng container.
+- Đếm kết nối trên LB, không đếm trên máy ứng dụng. Đo ngày 2026-12-28: LB thấy 1 kết nối tới mỗi frontend, còn `ss` trên frontend ra 0 vì Docker chuyển tiếp cổng.
+- Máy mới không khỏe thì ở lại trạng thái `down`. `rollback` thay lại bản cũ rồi mới đưa vào.
+- 04 đang đếm trên máy ứng dụng nên bước chờ của nó không có tác dụng; PR 12 chuyển sang dùng phần này.
+
+**Schema**
+- Không tự hạ schema. Migration lỗi thì dừng, app cũ vẫn chạy.
+- Quay lui chỉ đổi image, nên app cũ phải chạy được với schema mới: thêm trước, xóa ở bản sau.
+- PR có thêm test: build backend của branch đích, migrate bằng image mới, rồi chạy test CRUD bằng image **cũ**.
+- Test này thay cho `validate-historical-v1`, vốn ghim cứng vào một commit. Bỏ `demo_release.py` và các bản lưu v1/v2: không workflow nào đọc chúng nữa, chỉ có 05 ghi.
+
+**Sửa 01 và 02, commit riêng**
+- 01 không ghi đè `app-release.json`. Chưa có file thì role tự dùng bản mẫu.
+- 02 xóa `app-release.json` cùng lúc với capacity, sau khi hai state đã trống.
+
+**Ngoài phạm vi:** chỉ deploy phần có thay đổi (backend hoặc frontend). Cần theo dõi version riêng cho từng phần, chưa đáng thêm.
+
+**File**
+
+| Thêm | Sửa | Xóa |
+|---|---|---|
+| Role `app_image` (tải image dùng chung) | `05-app-deploy.yml`, `01`, `02` | `09-migrate-crud.yml` |
+| Playbook `deploy/migrate.yml`, `deploy/release.yml`, `checks/release.yml` | Role `backend`, `frontend`, `loadbalancer` | `demo_release.py` và phần test của nó |
+| `apps/backend/migrate` | `apps/backend/app.py`: bỏ `db_primary` | |
+| `tests/rolling_release/`, `check_release.py` | `smoke_crud.sh`, `set_app_release.py`; `clear_capacity.py` đổi tên thành `clear_cluster_state.py` | |
+
+`03-setup-backend.yml` và `04-setup-frontend.yml` giữ lại vì 03 và 04 còn gọi; xóa ở PR 12.
+
+**Test**
+
+| Tình huống | Ở đâu |
+|---|---|
+| App cũ chạy với schema mới; `migrate` chạy hai lần | CI, PostgreSQL trong container |
+| Gửi request chậm liên tục, có `POST`, trong lúc thay từng backend: 0 lỗi | CI, Nginx và hai backend trong container |
+| Image lỗi: dừng ở máy đầu tiên, máy đó không nhận request, quay lui xong mọi máy về bản cũ | CI |
+| Chưa có bản phát hành trước: quay lui về bản mẫu | CI |
+| Deploy lần hai cùng commit: container không bị tạo lại | Lab L3 |
+| Đếm lỗi nhìn từ VIP trong lúc deploy; deploy bản lỗi để thử quay lui | Lab L3 |
+| Chạy lại 01 sau 05: app giữ nguyên bản đang chạy | Lab L3 |
+
+**Chọn bản để deploy:** biến môi trường `APP_RELEASE` chứa JSON của bản mới. Không có biến thì role dùng `app-release.json`, chưa có file thì dùng image trong template. `deploy` và `rollback` vì vậy chạy cùng một lệnh.
+
+**Assertion cũ → test mới**
+
+| Test cũ | Test mới |
+|---|---|
+| `test_atomic_manifest_written_with_immutable_images`, `test_invalid_reference_…` | `test_pinned_release_is_recorded`, `test_invalid_release_keeps_the_previous_one` |
+| `DemoReleaseReplayTests` (4 test) | Bỏ cùng `demo_release.py`; phần dùng image trong template kiểm tra ở `tests/rolling_release` |
+| Kiểm tra JavaScript trong YAML | `test_frontend_script_is_valid_javascript` |
+| `alembic current` báo `(head)` | `migrate` chạy hai lần và trả về 0, rồi test CRUD |
+| `validate-historical-v1` | Step "Test the previous backend on the new schema" |
+
+**Trước lab L3:** chạy lại 01 không bắt buộc; `loadbalancer.conf` hiện có trên hai LB dùng được ngay.
+
+**Thứ tự commit:** tách role `app_image` → rút máy khỏi LB → `migrate` → workflow và quay lui → sửa 01, 02 → bỏ `db_primary` → tài liệu.
+
+**Tiêu chí xong:** CI xanh; trên lab, deploy không có request lỗi, deploy bản lỗi thì tự về bản cũ và workflow đỏ, 01 chạy lại không đổi app.
 
 ### PR 11: Workflow 03
 

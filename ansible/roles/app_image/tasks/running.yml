@@ -1,0 +1,16 @@
+- name: Read the image of the running container
+  ansible.builtin.command:
+    argv: [docker, container, inspect, --format, "{{ '{{.Image}}' }}", "{{ app_image_container }}"]
+  register: app_image_running
+  changed_when: false
+
+- name: Read the image of the release
+  ansible.builtin.command:
+    argv: [docker, image, inspect, --format, "{{ '{{.Id}}' }}", "{{ app_image_name }}"]
+  register: app_image_expected
+  changed_when: false
+
+- name: Require the container to run the image of the release
+  ansible.builtin.assert:
+    that: app_image_running.stdout == app_image_expected.stdout
+    fail_msg: "{{ app_image_container }} does not run {{ app_image_name }}."

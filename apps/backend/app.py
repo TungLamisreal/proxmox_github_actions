@@ -105,8 +105,7 @@ def query_rows(sql, params=(), *, one=False):
 @app.get('/health')
 def health():
     # Intentionally independent of DB, so load balancer and autoscaling stay healthy.
-    return jsonify(service='MeowCloud Backend API (Docker)', node=socket.gethostname(),
-                   db_primary='192.168.150.71', status='UP')
+    return jsonify(service='MeowCloud Backend API (Docker)', node=socket.gethostname(), status='UP')
 
 
 @app.get('/version')

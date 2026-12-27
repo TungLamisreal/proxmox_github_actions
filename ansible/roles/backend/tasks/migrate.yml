@@ -1,0 +1,23 @@
+- name: Get the image
+  ansible.builtin.include_role:
+    name: app_image
+  vars:
+    app_image_name: "{{ backend_image }}"
+
+- name: Run the migrate command of the image
+  community.docker.docker_container:
+    name: meow-migrate
+    image: "{{ backend_image }}"
+    pull: never
+    command: [migrate]
+    env: "{{ backend_environment }}"
+    detach: false
+    cleanup: true
+  register: backend_migration
+  failed_when: false
+  no_log: true
+
+- name: Require the migration to succeed
+  ansible.builtin.assert:
+    that: backend_migration.status | default(-1) == 0
+    fail_msg: "The migration failed and the running application was not changed. {{ backend_migration.msg | default('') }}"

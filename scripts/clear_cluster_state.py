@@ -13,9 +13,10 @@ def main():
         except StateError as error:
             raise SystemExit(str(error)) from None
         if resources != []:
-            raise SystemExit(f"{path} still records resources. The capacity file is kept.")
-    (STATE_DIRECTORY / "autoscale.tfvars.json").unlink(missing_ok=True)
-    print("Both Terraform states are empty. The capacity file is removed.")
+            raise SystemExit(f"{path} still records resources. The capacity and the release are kept.")
+    for name in ("autoscale.tfvars.json", "app-release.json"):
+        (STATE_DIRECTORY / name).unlink(missing_ok=True)
+    print("Both Terraform states are empty. The capacity and the release are removed.")
 
 
 if __name__ == "__main__":

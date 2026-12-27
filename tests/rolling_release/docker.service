@@ -1,0 +1,11 @@
+[Unit]
+Description=Docker inside a test machine
+
+[Service]
+Type=notify
+ExecStart=/usr/local/bin/dockerd
+Delegate=yes
+KillMode=process
+
+[Install]
+WantedBy=multi-user.target

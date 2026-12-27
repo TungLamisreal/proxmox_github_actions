@@ -1,0 +1,1 @@
+loadbalancer_server_pattern: '(?m)^(    server {{ hostvars[inventory_hostname].ansible_host | regex_escape }}:\d+ [^;]*?)(?: down)?;$'

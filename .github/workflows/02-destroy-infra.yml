@@ -92,7 +92,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 scripts/destroy_db_rbd_recovery.py --mode verify-clean
-      - run: python3 scripts/clear_capacity.py
+      - run: python3 scripts/clear_cluster_state.py
 
   summary:
     name: "Summary"
