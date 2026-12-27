@@ -78,7 +78,7 @@
 | | 6 | **Workflow 01, lõi** | Xong (PR 57) |
 | | 7 | **Workflow 02** → lab L1 | Xong (PR 58) |
 | | 8 | Workflow 01, phần phụ | Xong (PR 61) |
-| Database | 9 | **Workflow 06** → lab L2 | Code xong, chờ CI và chạy thật |
+| Database | 9 | **Workflow 06** → lab L2 | Xong (PR 62, 63) |
 | Ứng dụng | 10 | **Workflow 05** → lab L3 | Chưa làm |
 | Autoscale | 11 | **Workflow 03** | Chưa làm |
 | | 12 | **Workflow 04** → lab L4 | Chưa làm |
@@ -416,7 +416,9 @@ verify:    VIP → định danh, dịch vụ từng máy → ghi capacity
 
 **Kết quả trên máy thật:** 01 chạy lần đầu khoảng 17 phút (run 52018788170), lần hai 5 phút 31 giây (run 52021291253) và không khởi động lại dịch vụ hay container nào. Domain công khai và VIP trả 200, 3 tunnel đều nối, mọi target Prometheus đều up, HA có 5 dịch vụ `ignored`.
 
-**Chưa kiểm chứng:** 02 gỡ đăng ký HA mới; log của node Proxmox vào Loki (chưa có gói tin nào bị ghi log).
+**Đã kiểm chứng sau:** 02 gỡ đăng ký HA mới trên máy thật (run 52139016225).
+
+**Chưa kiểm chứng:** log của node Proxmox vào Loki (chưa có gói tin nào bị ghi log).
 **Test chập chờn cần xử lý:** bước kiểm tra dashboard bằng browser trong `grafana-ci` lúc đỏ lúc xanh. Run 43712605063 (tháng 11) và 51962090446 đỏ; run 51961763357 xanh dù code dashboard không đổi. Log của lần đỏ báo `frontend-05 outside 820px viewport`. Nghi vấn, chưa đo: Grafana xếp chồng các bảng khi vùng nội dung hẹp hơn 768px, và cửa sổ 820px trừ thanh bên thì sát ngưỡng đó. Bước tiếp: in chiều rộng thật và vị trí hai bảng, chụp màn hình khi lỗi, rồi mới sửa.
 
 **Sửa sau, PR riêng:** `node_exporter` được đọc mỗi 15 giây thay vì 5 giây. Đo ngày 2026-12-27: mỗi lần đọc trả khoảng 170 KB và tốn khoảng 1,4% một nhân trên máy app, trong khi không rule hay dashboard nào dùng nó. `lxc_exporter` giữ 5 giây vì rule scale và Grafana dùng nó.
@@ -465,13 +467,29 @@ verify:    VIP → định danh, dịch vụ từng máy → ghi capacity
 
 **Test cụm thật trong CI (`tests/database_cluster/run.sh`):** 3 etcd, 2 Patroni, HAProxy chạy bằng container, dùng template thật của role. Tắt cứng db-01, đợi db-02 nhận ghi, kiểm tra không mất dòng đã ghi, rồi cho db-01 quay lại làm replica.
 
-**Chưa kiểm chứng:** các task cài đặt của role (apt, systemd, mount ổ, chuyển image) chưa chạy trên máy thật. Test cụm bằng container chỉ chạy được trên CI. Máy Windows đang tắt hypervisor để chạy VMware nên không thử trước được.
+**Trước lab L2:** các task cài đặt của role (apt, systemd, mount ổ, chuyển image) chưa chạy trên máy thật. Test cụm bằng container chỉ chạy được trên CI. Máy Windows đang tắt hypervisor để chạy VMware nên không thử trước được.
 
 **Lỗi khi chạy thật lần đầu (run 52141140924):** job `etcd` đứng ở bước cài gói trên db-01 và db-02. pfSense có rule tạo ngày 2026-11-06 chặn hai máy DB ra Internet; log ghi `block 192.168.150.71 → 1.1.1.1:53`, còn observer và LB ra được. CI không thấy vì container nào cũng có mạng.
 **Sửa:** giữ nguyên firewall. Observer tải hai gói etcd, runner chuyển sang máy DB, giống cách đang gửi image Patroni. Test CI cài gói trên hai container DB không có mạng, rồi chạy lần hai phải không đổi gì.
 **Còn để lại:** DNS của máy DB trỏ tới `1.1.1.1` và `8.8.8.8`, đều bị pfSense chặn. Chưa đổi vì sửa cấu hình cloud-init có thể làm máy DB khởi động lại.
 
 **Tiêu chí xong:** từ `rebuild`, 02 → 01 → 06 `deploy` xanh; `deploy` lần hai không tạo lại container; `health` xanh; 01 chạy lại sau 06 vẫn xanh. Thử failover trên máy thật là bước riêng, bạn duyệt trước.
+
+**Kết quả lab L2, ngày 2026-12-27, branch `rebuild`**
+
+| Bước | Run | Kết quả |
+|---|---|---|
+| 02 xóa hạ tầng cũ | 52139016225 | Xanh |
+| 01 dựng từ đầu | 52139738213 | Xanh, 34 phút; phần lớn là tải Grafana 482 MB |
+| 06 `deploy` | 52141140924 | Kẹt ở bước cài etcd, đã hủy; sửa ở PR 63 |
+| 06 `deploy` sau khi sửa | 52147555880 | Xanh, khoảng 8 phút. db-01 là leader, db-02 `streaming`, lag 0, etcd đủ 3 máy |
+| 06 `deploy` lần hai | 52148926006 | Xanh, khoảng 3 phút 30 giây. ID container Patroni và giờ khởi động của etcd, HAProxy không đổi |
+| 06 `health` | 52149599291 | Xanh, chỉ job kiểm tra chạy |
+| 01 sau 06 | 52149828661 | Xanh. Không máy nào khởi động lại, container app và Patroni giữ nguyên, db-01 vẫn là leader |
+
+Lần chạy 01 cuối cũng áp dụng PR 64: Prometheus đọc `node_exporter` mỗi 15 giây, `lxc_backends` và `lxc_frontends` mỗi 5 giây, mọi target `up`.
+
+**Chưa kiểm chứng:** failover trên máy thật; mới thử bằng container trong CI.
 
 ### PR 10: Workflow 05
 
