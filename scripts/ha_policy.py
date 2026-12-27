@@ -2,13 +2,13 @@
 import argparse
 import json
 
-from meowcloud.config import load_cluster, vmid
+from meowcloud.config import ETCD_MEMBERS, load_cluster, vmid
 from meowcloud.proxmox import ProxmoxError, run_on_host
 from meowcloud.runner import stop_on, terraform_machines
 from meowcloud.state import StateError
 
 SPREAD_RULES = {
-    "meow-etcd-voter-spread": (("observer", 0), ("database", 0), ("database", 1)),
+    "meow-etcd-voter-spread": tuple(ETCD_MEMBERS.values()),
     "meow-lb-spread": (("loadbalancer", 0), ("loadbalancer", 1)),
 }
 NEW_SERVICE = ("--state", "ignored", "--failback", "0", "--auto-rebalance", "0",

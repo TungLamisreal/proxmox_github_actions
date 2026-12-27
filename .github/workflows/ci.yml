@@ -134,49 +134,24 @@ jobs:
       - run: actionlint -color
       - run: git ls-files -z '*.sh' | xargs -0 shellcheck
 
-  patroni-image:
-    name: "Patroni image build (not deployed)"
+  database-cluster:
+    name: "Database cluster and failover"
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - name: Build Patroni + PostgreSQL 15 compatibility image
-        run: |
-          set -euo pipefail
-          docker build --file docker/db-patroni/Dockerfile --tag meowcloud-patroni-ci:pg15 .
-          docker run --rm --entrypoint /bin/sh meowcloud-patroni-ci:pg15 -ec '
-            test "$(id -u)" = "70"
-            /opt/patroni-venv/bin/patroni --version
-            /usr/local/bin/postgres --version | grep -E "PostgreSQL.*15[.]"
-            /usr/local/bin/pg_rewind --version | grep -E "pg_rewind.*15[.]"
-            /opt/patroni-venv/bin/python3 -c "import patroni, psycopg2; print(\"PASS: Patroni and psycopg2 importable\")"
-          '
-      - name: Check the Docker inspect parser against a real container
-        run: |
-          set -euo pipefail
-          name="db07-inspect-ci-${GITHUB_RUN_ID}"
-          docker create --name "$name" --restart=always \
-            -v /tmp:/var/lib/postgresql/data postgres:15-alpine >/dev/null
-          trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
-          python3 - "$name" <<'PY'
-          import subprocess
-          import sys
-          from scripts.db07_patroni_preflight import DOCKER_FMT, parse_container
-          inspection = subprocess.run(
-              ["docker", "inspect", "--format", DOCKER_FMT, sys.argv[1]],
-              text=True, capture_output=True, check=True
-          )
-          data = parse_container(inspection.stdout.strip())
-          assert data["restart_policy"] == "always", data
-          assert data["mounts"].get("/tmp") == "/var/lib/postgresql/data", data
-          assert data["running"] is False, data
-          print("PASS: Docker inspection command and parser match real Docker output")
-          PY
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - run: python -m pip install -r requirements-dev.txt
+      - run: bash tests/database_cluster/run.sh
 
   summary:
     name: "CI summary"
     if: always()
-    needs: [unit, terraform, terraform-apply, ansible, lint, patroni-image]
+    needs: [unit, terraform, terraform-apply, ansible, lint, database-cluster]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
@@ -186,4 +161,4 @@ jobs:
           RESULTS: ${{ toJSON(needs) }}
         run: >-
           python3 scripts/workflow_summary.py --results "$RESULTS"
-          --required unit terraform terraform-apply ansible lint patroni-image
+          --required unit terraform terraform-apply ansible lint database-cluster

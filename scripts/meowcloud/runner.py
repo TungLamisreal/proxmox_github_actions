@@ -5,6 +5,7 @@ import subprocess
 from meowcloud.state import read_json
 
 STATE_DIRECTORY = Path("/opt/meowcloud-iac/state")
+VAULT_PASSWORD_FILE = Path("/home/github-runner/.vault_pass")
 CREDENTIALS = ("TF_VAR_proxmox_api_url", "TF_VAR_proxmox_api_token_id", "TF_VAR_proxmox_api_token_secret")
 
 

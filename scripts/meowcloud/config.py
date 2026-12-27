@@ -4,6 +4,7 @@ from pathlib import Path
 DEFAULT_PATH = Path(__file__).resolve().parents[2] / "config" / "cluster.json"
 FIXED_GROUPS = ("observer", "tunnel", "loadbalancer", "database")
 POOLS = ("backend", "frontend")
+ETCD_MEMBERS = {"observer": ("observer", 0), "db-01": ("database", 0), "db-02": ("database", 1)}
 
 
 class ConfigError(ValueError):

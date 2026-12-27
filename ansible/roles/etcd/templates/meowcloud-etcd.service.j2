@@ -1,0 +1,21 @@
+[Unit]
+Description=etcd member of the MeowCloud database cluster
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=exec
+TimeoutStartSec=25s
+User=etcd
+Group=etcd
+ExecStart=/usr/bin/etcd --config-file=/etc/meowcloud/etcd.yml
+Restart=on-failure
+RestartSec=5
+LimitNOFILE=40000
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=true
+ReadWritePaths=/var/lib/meowcloud-etcd
+
+[Install]
+WantedBy=multi-user.target

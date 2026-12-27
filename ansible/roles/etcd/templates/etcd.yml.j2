@@ -1,0 +1,22 @@
+name: {{ inventory_hostname }}
+data-dir: /var/lib/meowcloud-etcd
+initial-cluster: "{% for member in etcd_members %}{{ member }}=https://{{ hostvars[member].ansible_host }}:2380{{ '' if loop.last else ',' }}{% endfor %}"
+initial-cluster-state: new
+initial-cluster-token: meowcloud-db-etcd-v1
+enable-grpc-gateway: true
+listen-peer-urls: "https://{{ ansible_host }}:2380"
+initial-advertise-peer-urls: "https://{{ ansible_host }}:2380"
+listen-client-urls: "https://{{ ansible_host }}:2379,https://127.0.0.1:2379"
+advertise-client-urls: "https://{{ ansible_host }}:2379"
+client-transport-security:
+  cert-file: /etc/meowcloud/tls/etcd-server.pem
+  key-file: /etc/meowcloud/tls/etcd-server-key.pem
+  trusted-ca-file: /etc/meowcloud/tls/ca.pem
+  client-cert-auth: true
+  auto-tls: false
+peer-transport-security:
+  cert-file: /etc/meowcloud/tls/etcd-server.pem
+  key-file: /etc/meowcloud/tls/etcd-server-key.pem
+  trusted-ca-file: /etc/meowcloud/tls/ca.pem
+  peer-client-cert-auth: true
+  auto-tls: false

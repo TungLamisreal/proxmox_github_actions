@@ -1,7 +1,0 @@
----
-- name: Configure the databases
-  hosts: databases
-  become: true
-  gather_facts: false
-  roles:
-    - database

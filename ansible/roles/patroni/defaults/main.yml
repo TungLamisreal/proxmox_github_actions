@@ -1,0 +1,10 @@
+patroni_disk: /dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi1
+patroni_storage: /opt/pgdata
+patroni_ownership_marker: "{{ patroni_storage }}/.managed-by-patroni"
+patroni_config_directory: /opt/meowcloud-patroni
+patroni_pki_directory: "{{ lookup('ansible.builtin.env', 'DATABASE_PKI_DIRECTORY') }}"
+patroni_replication_user: meow_replication
+patroni_replication_password: "{{ lookup('ansible.builtin.env', 'POSTGRES_REPLICATION_PASSWORD') }}"
+patroni_image_source: "{{ role_path }}/../../../docker/db-patroni"
+patroni_image: "meowcloud-patroni:{{ (lookup('ansible.builtin.file', patroni_image_source ~ '/Dockerfile') | hash('sha256'))[:12] }}"
+patroni_image_archive: "/var/tmp/{{ patroni_image | replace(':', '-') }}.tar"

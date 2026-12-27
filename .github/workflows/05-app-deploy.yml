@@ -11,7 +11,7 @@ on:
       - "apps/**"
       - "db/**"
       - "tests/**"
-      - "scripts/bootstrap_meowcrud.py"
+      - "scripts/app_database.py"
       - "ansible/playbooks/03-setup-backend.yml"
       - ".github/workflows/05-app-deploy.yml"
 
@@ -239,7 +239,7 @@ jobs:
           set -euo pipefail
           test -s /opt/meowcloud-iac/ansible/inventory.ini
           test -s /opt/meowcloud-iac/state/meowcrud.json
-          python3 scripts/db_ha_vip.py --check
+          python3 scripts/app_database.py check
           test -n "$MEOW_MIGRATION_IMAGE"
           jq -e '.initialized == true and .db_host == "192.168.150.100" and .db_name == "meowcloud_demo" and .db_user == "meowcrud"' \
             /opt/meowcloud-iac/state/meowcrud.json >/dev/null
@@ -287,7 +287,7 @@ jobs:
           test -n "$BACKEND_RELEASE"
           test -n "$FRONTEND_RELEASE"
           test -r /opt/meowcloud-iac/state/meowcrud.json
-          python3 scripts/db_ha_vip.py --check
+          python3 scripts/app_database.py check
           jq -e '.initialized == true and .db_host == "192.168.150.100" and .db_name == "meowcloud_demo" and (.db_password | length > 0) and (.demo_token | length > 0)' /opt/meowcloud-iac/state/meowcrud.json >/dev/null
           jq -e '.backend_count >= 3 and .frontend_count >= 3' /opt/meowcloud-iac/state/autoscale.tfvars.json
 

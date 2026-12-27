@@ -43,11 +43,13 @@
 
 - name: Look for an etcd member on this machine
   ansible.builtin.stat:
-    path: /var/lib/meowcloud-etcd/.meowcloud-db06-owned
+    path: /etc/meowcloud/etcd.yml
   register: observer_etcd_member
 
 - name: Require healthy etcd before installing Grafana
-  ansible.builtin.include_tasks: etcd_health.yml
+  ansible.builtin.include_role:
+    name: etcd
+    tasks_from: health
   when: observer_etcd_member.stat.exists
 
 - name: Install Grafana and recheck etcd
@@ -80,5 +82,7 @@
         - observer_grafana_health.json.database == 'ok'
   always:
     - name: Require healthy etcd after installing Grafana
-      ansible.builtin.include_tasks: etcd_health.yml
+      ansible.builtin.include_role:
+        name: etcd
+        tasks_from: health
       when: observer_etcd_member.stat.exists

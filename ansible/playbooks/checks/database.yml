@@ -1,0 +1,63 @@
+---
+- name: Check the etcd quorum
+  hosts: monitoring
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Check every etcd member
+      ansible.builtin.include_role:
+        name: etcd
+        tasks_from: health
+
+- name: Check that one primary feeds every replica
+  hosts: databases
+  become: true
+  gather_facts: false
+  any_errors_fatal: true
+  tasks:
+    - name: Require one leader and streaming replicas
+      ansible.builtin.uri:
+        url: http://127.0.0.1:8008/cluster
+      register: database_cluster
+      retries: 12
+      delay: 5
+      until:
+        - database_cluster.status == 200
+        - database_cluster.json.members | selectattr('role', 'equalto', 'leader') | list | length == 1
+        - database_cluster.json.members | selectattr('state', 'equalto', 'streaming') | list | length == groups.databases | length - 1
+
+    - name: Ask PostgreSQL whether it is a replica
+      ansible.builtin.command:
+        argv: [docker, exec, meow-patroni, psql, -XAt, -U, postgres, -c, SELECT pg_is_in_recovery()]
+      register: database_in_recovery
+      changed_when: false
+
+    - name: Require exactly one machine that accepts writes
+      ansible.builtin.assert:
+        that: database_answers | sort == ['f'] + ['t'] * (groups.databases | length - 1)
+        fail_msg: "pg_is_in_recovery per machine: {{ database_answers }}"
+      vars:
+        database_answers: "{{ groups.databases | map('extract', hostvars, ['database_in_recovery', 'stdout']) | list }}"
+      run_once: true
+
+- name: Check that backends reach PostgreSQL through the VIP
+  hosts: backends
+  become: true
+  gather_facts: false
+  vars:
+    database_vip: "{{ (lookup('ansible.builtin.file', playbook_dir ~ '/../../../config/cluster.json') | from_json).network.vip }}"
+    database_probe: |
+      import socket, struct
+      connection = socket.create_connection(("{{ database_vip }}", 5432), 5)
+      connection.sendall(struct.pack("!II", 8, 80877103))
+      answer = connection.recv(1)
+      raise SystemExit(0 if answer in (b"N", b"S") else "No PostgreSQL server answered behind the VIP")
+  tasks:
+    - name: Require an answer from PostgreSQL, not only from HAProxy
+      ansible.builtin.command:
+        argv: [python3, -c, "{{ database_probe }}"]
+      register: database_vip_answer
+      changed_when: false
+      retries: 10
+      delay: 3
+      until: database_vip_answer.rc == 0

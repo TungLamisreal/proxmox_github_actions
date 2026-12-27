@@ -38,9 +38,9 @@
         use_proxy: false
         status_code: 200
       changed_when: false
-    - name: Check for DB06 etcd voter ownership marker
+    - name: Look for an etcd member on this machine
       ansible.builtin.stat:
-        path: /var/lib/meowcloud-etcd/.meowcloud-db06-owned
+        path: /etc/meowcloud/etcd.yml
       register: security_etcd_marker
     - name: Require currently active etcd voter
       ansible.builtin.command: systemctl is-active meowcloud-etcd

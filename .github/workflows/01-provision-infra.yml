@@ -80,11 +80,6 @@ jobs:
       - name: Wait for SSH on every machine
         working-directory: ansible
         run: ansible all -m ansible.builtin.wait_for_connection -a "timeout=300"
-      - name: Install PostgreSQL
-        working-directory: ansible
-        run: ansible-playbook playbooks/deploy/platform.yml
-      - name: Create the application database and user
-        run: python3 scripts/bootstrap_meowcrud.py --confirm CREATE_MEOWCLOUD_DEMO_DB
       - name: Select the baseline release
         run: python3 scripts/demo_release.py publish --target baseline --confirm PUBLISH-VERIFIED-RELEASE
       - name: Install backend, frontend and load balancers

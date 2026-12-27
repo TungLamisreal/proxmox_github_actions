@@ -42,11 +42,6 @@ class CrudContractTests(unittest.TestCase):
             for phrase in ('stockThreshold', 'reports/low-stock'):
                 self.assertIn(phrase, html)
 
-    def test_bootstrap_requires_explicit_confirmation(self):
-        script = (ROOT / 'scripts/bootstrap_meowcrud.py').read_text()
-        self.assertIn('CREATE_MEOWCLOUD_DEMO_DB', script)
-        self.assertIn('initialized', script)
-
 
 if __name__ == '__main__':
     unittest.main()

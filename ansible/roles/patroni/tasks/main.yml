@@ -1,0 +1,83 @@
+- name: Require the database passwords
+  ansible.builtin.assert:
+    that:
+      - vault_postgres_password | length > 0
+      - patroni_replication_password | length > 0
+    fail_msg: "Set POSTGRES_REPLICATION_PASSWORD and provide vault_postgres_password."
+  no_log: true
+
+- name: Prepare the data disk
+  ansible.builtin.include_tasks: storage.yml
+
+- name: Enable and start the base services
+  ansible.builtin.service:
+    name: "{{ item }}"
+    state: started
+    enabled: true
+  loop:
+    - docker
+    - prometheus-node-exporter
+
+- name: Provide the Patroni image
+  ansible.builtin.include_tasks: image.yml
+
+- name: Create the configuration directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: '70'
+    group: '70'
+    mode: '0700'
+  loop:
+    - "{{ patroni_config_directory }}"
+    - "{{ patroni_config_directory }}/tls"
+
+- name: Install the etcd client certificate
+  ansible.builtin.copy:
+    src: "{{ patroni_pki_directory }}/{{ item.source }}"
+    dest: "{{ patroni_config_directory }}/tls/{{ item.target }}"
+    owner: '70'
+    group: '70'
+    mode: '0600'
+  loop:
+    - {source: ca.pem, target: ca.pem}
+    - {source: patroni-client.pem, target: patroni-client.pem}
+    - {source: patroni-client.key, target: patroni-client-key.pem}
+  no_log: true
+  notify: Reload Patroni
+
+- name: Install the Patroni configuration
+  ansible.builtin.template:
+    src: patroni.yml.j2
+    dest: "{{ patroni_config_directory }}/patroni.yml"
+    owner: '70'
+    group: '70'
+    mode: '0600'
+  no_log: true
+  notify: Reload Patroni
+
+- name: Run Patroni
+  community.docker.docker_container:
+    name: meow-patroni
+    image: "{{ patroni_image }}"
+    pull: never
+    state: started
+    restart_policy: always
+    network_mode: host
+    user: '70:70'
+    stop_timeout: 60
+    volumes:
+      - "{{ patroni_storage }}:/pgdata"
+      - "{{ patroni_config_directory }}:/etc/meowcloud:ro"
+  register: patroni_container
+
+- name: Apply configuration changes now
+  ansible.builtin.meta: flush_handlers
+
+- name: Wait until PostgreSQL runs as leader or replica
+  ansible.builtin.uri:
+    url: http://127.0.0.1:8008/readiness
+  register: patroni_readiness
+  retries: 60
+  delay: 5
+  until: patroni_readiness.status == 200

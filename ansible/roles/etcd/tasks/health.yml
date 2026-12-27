@@ -1,0 +1,8 @@
+- name: Require every etcd member to be healthy
+  ansible.builtin.command: etcdctl endpoint health
+  environment: "{{ etcd_client_environment }}"
+  register: etcd_health
+  changed_when: false
+  retries: 24
+  delay: 5
+  until: etcd_health.rc == 0
