@@ -59,6 +59,13 @@ def test_prometheus_scrapes_every_machine(size):
         "targets": [f"192.168.150.{170 + size}:9101"], "labels": {"machine": f"frontend-0{size}"}}
 
 
+def test_only_the_metrics_used_for_scaling_are_scraped_every_five_seconds():
+    config = render("prometheus.yml.j2")
+    intervals = {job["job_name"]: job.get("scrape_interval", config["global"]["scrape_interval"]) for job in config["scrape_configs"]}
+    assert intervals == {name: "5s" if name.startswith("lxc_") else "15s" for name in intervals}
+    assert config["global"]["evaluation_interval"] == "5s"
+
+
 def test_alerts_of_both_tiers_are_sent_together():
     config = render("alertmanager.yml.j2")
     route = config["route"]
