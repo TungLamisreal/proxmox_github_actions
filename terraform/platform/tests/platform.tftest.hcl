@@ -69,6 +69,23 @@ run "every_guest_routes_through_the_gateway" {
   }
 }
 
+run "databases_return_memory_without_an_automatic_restart" {
+  command = plan
+
+  assert {
+    condition = alltrue([
+      for guest in proxmox_virtual_environment_vm.database :
+      guest.memory[0].dedicated == 2048 && guest.memory[0].floating == 1536
+    ])
+    error_message = "Each database must keep at least 1536 of its 2048 MB"
+  }
+
+  assert {
+    condition     = proxmox_virtual_environment_vm.database[*].reboot_after_update == [false, false]
+    error_message = "Terraform must never restart a running database"
+  }
+}
+
 run "databases_keep_their_disks_and_ssh_key" {
   command = plan
 
