@@ -645,33 +645,122 @@ App hiện tại thêm file `apps/backend/migrate`, bên trong gọi Alembic. An
 
 **Chưa kiểm chứng:** quay lui khi job hết giờ; request lỗi nếu không rút máy (chưa đo cách cũ để so).
 
+### Thiết kế autoscale (dùng cho PR 11, 12, 13)
+
+**Trạng thái:** thiết kế ngày 2026-12-28, chờ duyệt.
+
+```
+VÒNG LẶP trên CT120, mỗi 15 giây, không lưu trạng thái
+  Prometheus ──tải──┐
+  GitHub ──bận?─────┼─→ decide() ─→ đứng yên
+  capacity ─số máy──┘             ├→ gọi 03 với số máy đích
+                                  └→ gọi 04 với số máy đích
+
+03: check → create → configure → verify → summary
+             │  └ đo lại tải ngay trước khi tạo; tải đã giảm thì thoát, không tạo gì
+             └────── lỗi sau khi tạo ──→ cleanup (xóa đúng máy vừa tạo) ─┘
+```
+
+**1. Cần bao nhiêu máy**
+
+`số máy = làm tròn lên (tổng core đang dùng / (core mỗi máy × 60%))`, giới hạn 3 đến 5.
+
+Ví dụ backend, 2 core mỗi máy: đang dùng 4,5 core → 4,5 / 1,2 = 3,75 → 4 máy.
+
+**2. Chống tạo rồi gỡ liên tục**
+
+| Chốt | Quy tắc | Chặn cái gì |
+|---|---|---|
+| Thêm | Tính theo mức **thấp nhất** trong 1 phút gần nhất, và CPU pool trên 66% | Tải vọt lên rồi xuống ngay |
+| Trước khi tạo | `03` tính lại đúng công thức đó ngay trước `terraform apply` | Tải giảm trong lúc workflow khởi động hoặc xếp hàng |
+| Bớt | Tính theo mức **cao nhất** trong 10 phút gần nhất, mỗi lần 1 máy | Tải lên xuống theo nhịp: máy được giữ lại |
+
+Lịch sử tải nằm trong Prometheus (`min_over_time`, `max_over_time`), nên vòng lặp khởi động lại không mất gì.
+
+Mô phỏng một giờ, backend, giả định `03` mất 180 giây và `04` mất 90 giây. Đây là mô phỏng, chưa đo trên máy thật:
+
+| Tải | Luật hiện tại: thêm / bớt | Đề xuất: thêm / bớt |
+|---|---|---|
+| Vọt 40 giây, một lần | 0 / 0 | 0 / 0 |
+| Vọt 2 phút, một lần | 2 / 2 | 1 / 1 |
+| Vọt 2 phút, lặp lại mỗi 6 phút | 10 / 10 | 2 / 0 |
+| Cao đều 30 phút | 2 / 2 | 2 / 2 |
+| Lên xuống chậm, chu kỳ 20 phút | 6 / 6 | 3 / 3 |
+
+**Giới hạn:** từ lúc tải tăng tới lúc có máy mới mất vài phút. Đợt vọt ngắn do các máy đang có tự chịu; mục tiêu 60% để dành chỗ cho tải tăng thêm khoảng 1,6 lần.
+
+**3. Chọn node**
+
+Lấy số liệu 5 phút gần nhất từ Proxmox (`rrddata`), không lấy một thời điểm.
+
+1. Loại node không online, CPU trung bình từ 80%, hoặc RAM còn lại sau khi đặt máy dưới 1024 MB.
+2. Chọn node đang có ít máy tăng thêm nhất.
+3. Bằng nhau thì chọn node còn nhiều RAM nhất.
+4. Không node nào đạt: không tạo máy, `03` đỏ và ghi rõ node nào thiếu gì.
+
+Thay cho công thức điểm `0,55 / 0,45 / 0,18` trong `select_best_node.py`, vì không có căn cứ cho ba con số này.
+
+RAM tính cho mỗi máy mới: 512 MB (`memory_request_mb` trong `cluster.json`), trần của máy vẫn là 1024 MB. Đo ngày 2026-12-28: backend dùng tối đa 200 MB, frontend 133 MB trong 12 giờ, tải nhẹ. RAM còn trống: node1 3152 MB, node2 1858 MB, node3 1888 MB.
+
+| RAM tính cho mỗi máy | Thêm 2 backend và 2 frontend |
+|---|---|
+| 1024 MB (hiện tại) | node1, node1, từ chối, từ chối |
+| 512 MB (đề xuất) | node1, node3, node2, node1 |
+
+Ba node là máy ảo trên cùng một máy tính, dùng chung CPU và SSD. Chọn node giúp tránh hết RAM và chia rủi ro, không tạo thêm sức mạnh phần cứng.
+
+**4. Vòng lặp quyết định, xét từ trên xuống**
+
+| Tình huống | Làm gì |
+|---|---|
+| Không hỏi được Prometheus, GitHub hoặc file capacity sai | Đứng yên |
+| Có máy trong pool không trả số liệu | Đứng yên |
+| Có workflow 00 đến 06 đang chạy hoặc chờ | Đứng yên |
+| 2 lần chạy gần nhất của 03 (hoặc 04) đều lỗi | Không gọi lại workflow đó tới khi có một lần chạy tay xanh |
+| Cần nhiều máy hơn | Gọi 03, tối đa 2 máy mỗi lần; cả hai pool cùng thiếu thì mỗi bên 1 |
+| Cần ít máy hơn, và không pool nào đang thiếu | Gọi 04, bớt 1 máy |
+| Còn lại | Đứng yên |
+
+`concurrency` giữ nguyên. Yêu cầu luôn là số máy đích, nên gọi trùng không tạo thêm máy.
+
+**Chưa biết, đo ở lab:** RAM của máy khi tải cao; thời gian thật của `03` mới; các ngưỡng 60%, 1 phút, 10 phút có hợp với tải thật không.
+
 ### PR 11: Workflow 03
 
-**Lý do:** vấn đề 3 và 5 trong DESIGN.md.
-**File:** viết lại `03`, `select_best_node.py`; tạo `scripts/check_alert.py`.
-**Interface**
-- `check_alert.py --action scale_out|scale_in --target backend|frontend|both`; exit 0 là đang firing, 3 là không, 1 là lỗi. `both` yêu cầu cả hai tier đều firing.
-- `select_best_node.py` trả capacity đề xuất vào file tạm, không ghi file chính.
+**Lý do:** vấn đề 3 và 5 trong DESIGN.md; `03` còn dùng code Terraform cũ nên không chạy được.
+**File**
 
-**Luồng:** `provision` chạy luật `scale-out` với capacity đề xuất → `configure` → `healthcheck`, đạt thì ghi capacity.
-**Bù trừ:** lưu chẩn đoán không chứa secret → sinh inventory từ capacity cũ → cập nhật LB và Prometheus → apply root `app` bằng capacity cũ với luật `scale-in` và `created_vmids` → kiểm tra pool cũ và VIP.
-**Test:** lỗi trước apply (không có gì để dọn), giữa apply (fail-closed), sau apply (bù trừ), ghi capacity lỗi (bù trừ), bù trừ lỗi (đỏ, có hướng dẫn). Thêm các ca ở bảng "dễ bị bỏ sót".
+| Tạo | Sửa | Xóa |
+|---|---|---|
+| `scripts/meowcloud/scaling.py`: `machines_needed()`; `scripts/meowcloud/placement.py`: `choose_nodes()` | Viết lại `03`, `select_best_node.py`; thêm `memory_request_mb` và ngưỡng scale vào `cluster.json` | Test so chuỗi của `03`, thay bằng test hành vi |
 
-**Tốc độ:** bản cũ mất 137 đến 446 giây (31/10 đến 9/11), trong đó Terraform chỉ 25 đến 41 giây; phần còn lại là chạy playbook lên cả máy cũ. Mục tiêu khoảng 2 phút: chỉ cài máy mới và cập nhật những máy phải biết danh sách mới.
+**Input của `03`:** `backend` và `frontend` là số máy đích; `check_load` (vòng lặp đặt `true`, chạy tay mặc định `false`).
+**Luồng:** `create` ghi capacity đề xuất vào file tạm và chạy luật `scale-out` → `configure` chỉ cài máy mới, rồi cập nhật LB và Prometheus → `verify`, đạt thì mới ghi capacity chính.
+**Bù trừ (`cleanup`):** lưu chẩn đoán không chứa secret → sinh inventory từ capacity cũ → cập nhật LB và Prometheus → apply root `app` bằng capacity cũ với luật `scale-in` và đúng danh sách VMID vừa tạo → kiểm tra pool cũ và VIP. Workflow vẫn đỏ.
+**Test:** lỗi trước apply (không có gì để dọn), giữa apply (fail-closed), sau apply (bù trừ), ghi capacity lỗi (bù trừ), bù trừ lỗi (đỏ, có hướng dẫn); tải giảm trước khi tạo thì không tạo; các mẫu tải và cách chọn node trong hai bảng trên.
+
+**Tốc độ:** bản cũ mất 137 đến 446 giây (31/10 đến 9/11), trong đó Terraform chỉ 25 đến 41 giây; phần còn lại là chạy playbook lên cả máy cũ. Mục tiêu khoảng 2 phút.
 
 ### PR 12: Workflow 04
 
 **Lý do:** vấn đề 4 và 5 trong DESIGN.md.
 **File:** viết lại `04`, `scale_in_node.py`.
-**Đổi hành vi:** chạy từ checkout thay vì copy code sang `/opt`; kiểm tra alert đúng tier; có `timeout-minutes`; ghi capacity ngay sau khi xóa máy thành công.
-**Test:** từ chối khi đang ở baseline; LB lỗi thì khôi phục LB theo capacity cũ; destroy lỗi thì dừng và giữ capacity; alert FE không cho phép scale-in BE.
+**Input:** `backend` và `frontend` là số máy đích, `check_load` như `03`.
+**Đổi hành vi:** chạy từ checkout thay vì copy code sang `/opt`; rút máy bằng `traffic.yml` của PR 10; có `timeout-minutes`; ghi capacity ngay sau khi xóa máy thành công.
+**Test:** từ chối khi đang ở mức 3 máy; LB lỗi thì khôi phục LB theo capacity cũ; destroy lỗi thì dừng và giữ capacity; tải tăng lại trước khi xóa thì không xóa.
 
-### PR 13: Webhook
+### PR 13: Vòng lặp autoscale thay webhook
 
-**Lý do:** vấn đề 2 và 9 trong DESIGN.md; service đang được cài tay.
-**File:** viết lại `scripts/webhook_listener.py`; tạo playbook cài systemd unit; sửa cấu hình Alertmanager trong role `observer`.
-**Đổi hành vi:** bearer token đọc từ file `0600`, so bằng `hmac.compare_digest`; body tối đa 64 KiB; kiểm tra bận với đủ 00–06; ref dispatch cấu hình được, mặc định `main`.
-**Test:** 401 khi thiếu hoặc sai token, 413 khi body quá lớn, 400 khi JSON sai, không dispatch khi có workflow đang chạy hoặc GitHub API lỗi.
+**Lý do:** vấn đề 2 và 9 trong DESIGN.md. Không còn cổng 5000 nên không cần token cho webhook.
+**File**
+
+| Tạo | Sửa | Xóa |
+|---|---|---|
+| `scripts/autoscaler.py` với hàm `decide()`; playbook cài systemd unit trên CT120 | Role `observer`: bỏ 4 rule scale và receiver webhook | `scripts/webhook_listener.py`, `tests/test_alert_batching.py` |
+
+**Phải sửa theo:** dashboard và `monitoring/grafana/journal` đang đọc log của webhook; `provision_preflight.py`, `destroy_guard.py`, `runner.py` đang kiểm tra service webhook.
+**Đổi hành vi:** ref dispatch cấu hình được, mặc định `main`; GitHub token đọc từ file `0600`.
+**Test:** mỗi dòng trong bảng ở mục 4 là một unit test của `decide()`; không dispatch khi GitHub hoặc Prometheus lỗi.
 
 ### PR 14: Keepalived theo dõi HAProxy
 
