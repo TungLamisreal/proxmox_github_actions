@@ -85,6 +85,12 @@ def test_release_stops_traffic_before_and_returns_it_after_the_replacement(play,
     assert [task["vars"] for task in after] == [{"loadbalancer_traffic": "start"}]
 
 
+@pytest.mark.parametrize("pool", ["backend", "frontend"])
+def test_broken_application_is_reported_within_a_minute(pool):
+    checks = [task for task in load(ROLES / f"{pool}/tasks/verify.yml") if "ansible.builtin.uri" in task]
+    assert checks and all(task["retries"] * (task["ansible.builtin.uri"]["timeout"] + task["delay"]) <= 60 for task in checks)
+
+
 def test_keepalived_uses_the_priority_from_the_inventory():
     template = "loadbalancer/templates/keepalived.conf.j2"
     master = render(template, 3, keepalived_state="MASTER", keepalived_priority=100)

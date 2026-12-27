@@ -1,6 +1,7 @@
 - name: Verify Backend health
   ansible.builtin.uri:
     url: http://127.0.0.1:5000/health
+    timeout: 5
     return_content: true
     status_code: 200
   register: backend_health
@@ -13,6 +14,7 @@
 - name: Verify pinned Backend application version
   ansible.builtin.uri:
     url: http://127.0.0.1:5000/version
+    timeout: 5
     return_content: true
     status_code: 200
   register: backend_version_check
