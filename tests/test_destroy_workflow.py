@@ -52,8 +52,8 @@ def test_high_availability_is_removed_before_the_platform_is_destroyed():
 
 def test_capacity_is_cleared_only_after_the_cluster_is_clean():
     assert "verify-clean" in commands("verify")[-2]
-    assert "clear_capacity.py" in commands("verify")[-1]
-    assert not [job for job in JOBS if job != "verify" and any("clear_capacity" in command for command in commands(job))]
+    assert "clear_cluster_state.py" in commands("verify")[-1]
+    assert not [job for job in JOBS if job != "verify" and any("clear_cluster_state" in command for command in commands(job))]
 
 
 def test_summary_requires_every_other_job():

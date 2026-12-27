@@ -73,3 +73,7 @@ def test_capacity_is_recorded_only_after_verification():
 
 def test_few_machines_are_installed_at_the_same_time():
     assert JOBS["configure"]["env"]["ANSIBLE_FORKS"] == "2"
+
+
+def test_repeating_the_workflow_keeps_the_deployed_application():
+    assert not [step for job in JOBS for step in JOBS[job].get("steps", []) if "release" in step.get("run", "")]

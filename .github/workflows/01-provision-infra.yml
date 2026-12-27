@@ -15,6 +15,7 @@ concurrency:
 
 permissions:
   contents: read
+  packages: read
 
 env:
   TF_VAR_proxmox_api_url: ${{ secrets.PROXMOX_API_URL }}
@@ -80,10 +81,11 @@ jobs:
       - name: Wait for SSH on every machine
         working-directory: ansible
         run: ansible all -m ansible.builtin.wait_for_connection -a "timeout=300"
-      - name: Select the baseline release
-        run: python3 scripts/demo_release.py publish --target baseline --confirm PUBLISH-VERIFIED-RELEASE
       - name: Install backend, frontend and load balancers
         working-directory: ansible
+        env:
+          GHCR_USERNAME: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: ansible-playbook playbooks/deploy/app.yml
       - name: Install monitoring
         working-directory: ansible
