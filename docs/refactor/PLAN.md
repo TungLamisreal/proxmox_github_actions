@@ -712,7 +712,7 @@ RAM tính cho mỗi máy mới: 512 MB (`memory_request_mb` trong `cluster.json`
 
 **Vì sao chừa 768 MB:** với 1024 MB, node2 và node3 nằm đúng ranh giới, lúc đạt lúc không theo dao động khoảng 100 MB. Phần này dành cho hệ thống và Ceph OSD.
 
-**Rủi ro có sẵn:** `osd_memory_target` là 4 GB trên node 7,7 GB. OSD đang dùng 1,1 đến 1,3 GB và được phép tăng tiếp. Đề xuất hạ xuống 2 GB; đây là thay đổi trên cụm, chờ duyệt riêng.
+**Rủi ro có sẵn:** `osd_memory_target` là 4 GB trên node 7,7 GB. OSD đang dùng 1,1 đến 1,3 GB và được phép tăng tiếp. **Quyết định: không đổi RAM của Ceph**, vì trước đây hạ RAM từng làm hỏng monitor. Nếu Ceph dùng thêm RAM, bước 2 thấy node không đủ chỗ và không đặt máy mới ở đó.
 
 Ba node là máy ảo trên cùng một máy tính, dùng chung CPU và SSD. Chọn node giúp tránh hết RAM và chia rủi ro, không tạo thêm sức mạnh phần cứng.
 
