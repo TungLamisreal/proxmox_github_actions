@@ -1,0 +1,15 @@
+---
+- name: Stop sending requests to machines that will be removed
+  hosts: "{{ drained_machines | default([]) }}"
+  gather_facts: false
+  serial: 1
+  any_errors_fatal: true
+  tasks:
+    - name: Take the machine out of the load balancers
+      ansible.builtin.include_role:
+        name: loadbalancer
+        tasks_from: traffic
+        apply:
+          become: true
+      vars:
+        loadbalancer_traffic: stop

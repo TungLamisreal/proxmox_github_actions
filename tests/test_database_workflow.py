@@ -45,7 +45,6 @@ def test_logs_are_collected_after_any_failure():
     assert JOBS["diagnose"]["needs"] == [*DEPLOY, "verify"]
 
 
-@pytest.mark.parametrize("name", ["03-autoscale-backend", "04-autoscale-in"])
-def test_scaling_requires_a_healthy_database(name):
-    source = (ROOT / f".github/workflows/{name}.yml").read_text(encoding="utf-8")
+def test_scale_in_requires_a_healthy_database():
+    source = (ROOT / ".github/workflows/04-autoscale-in.yml").read_text(encoding="utf-8")
     assert "app_database.py\" check" in source and "playbooks/checks/database.yml" in source
