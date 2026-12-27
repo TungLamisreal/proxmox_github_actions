@@ -568,6 +568,20 @@ Chủ repo bật cụm khi được báo, và tự chạy hoặc duyệt từng 
 - `main` và `rebuild` dùng chung cụm. Sau L1, không chạy workflow hạ tầng từ `main`.
 - Giữ webhook tắt tới hết PR 13, vì bản cũ luôn dispatch `main`.
 
+## Mở rộng: Giao thức Healing
+
+Làm sau PR 17, khi mọi luồng chính đã chạy thật. Không chặn các PR ở trên.
+
+| Bước | Nội dung |
+|---|---|
+| 1. Phát hiện | Hai cảnh báo từ `node_exporter`: máy không trả lời, ổ đĩa sắp đầy |
+| 2. Báo cho người | Alertmanager gửi thông báo; kênh gửi chưa chọn |
+| 3. Tự sửa | Chỉ backend và frontend, vì chúng không giữ dữ liệu: gỡ máy hỏng, tạo lại đúng máy đó, kiểm tra rồi đưa vào LB |
+
+- Database không tự sửa bằng luồng này: Patroni đã tự chuyển máy chính, phần còn lại dừng và báo người.
+- Ổ đĩa sắp đầy chỉ báo, không tự xóa dữ liệu.
+- Có giới hạn số lần và không sửa nhiều máy cùng lúc: node mất mạng làm nhiều máy cùng báo chết, và ba node dùng chung một SSD.
+
 ## Merge cuối
 
 Một PR từ `rebuild` vào `main`, chủ repo tự merge. PR này chạm `apps/**` nên sẽ kích hoạt workflow 05. Trước khi merge: bật sẵn cụm, hoặc đặt `MEOWCLOUD_APP_CICD_ENABLED=false`.
