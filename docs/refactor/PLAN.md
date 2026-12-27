@@ -502,7 +502,21 @@ Lần chạy 01 cuối cũng áp dụng PR 64: Prometheus đọc `node_exporter`
 - HAProxy cần hai lần kiểm tra đạt, cách nhau 2 giây, mới chuyển sang db-02; đây là phần lớn thời gian gián đoạn.
 - Sau lần thử, db-02 là máy chính, timeline 2.
 
-**Chưa kiểm chứng trên máy thật:** db-01 mất điện đột ngột. Khi đó phải chờ khóa leader hết hạn (`ttl: 30`) nên lâu hơn, và replication bất đồng bộ có thể mất giao dịch cuối. Chưa đo từ app, vì app trên lab còn là image mẫu chưa dùng DB.
+**Tắt đột ngột trên máy thật, ngày 2026-12-27, `docker kill` trên db-02 khi nó là máy chính**
+
+| Giờ UTC | Sự kiện |
+|---|---|
+| 19:03:17 | Giết container Patroni trên db-02 |
+| 19:03:19 | VIP `:5432` ngừng nhận kết nối |
+| 19:03:42 | Khóa leader hết hạn, db-01 lên làm máy chính, timeline 3 |
+| 19:03:46 | VIP nhận kết nối lại, gián đoạn đo được 27,3 giây |
+| 19:04:25 → 19:04:31 | Bật lại db-02; nó tự thành bản sao, lag 0 |
+
+- Trong 6 giây trước khi giết, một kết nối ghi liên tục vào WAL bằng `pg_logical_emit_message`, không tạo bảng. 57 lần ghi đã được xác nhận, không lần nào bị mất.
+- Kết quả này chỉ đúng cho tải nhẹ. Replication bất đồng bộ nên tải nặng vẫn có thể mất giao dịch cuối.
+- Sau lần thử, db-01 là máy chính.
+
+**Chưa kiểm chứng:** mất cả máy ảo hoặc cả node Proxmox; gián đoạn nhìn từ app, vì app trên lab còn là image mẫu chưa dùng DB.
 
 ### PR 10: Workflow 05
 
