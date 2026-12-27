@@ -1,0 +1,32 @@
+- name: Change whether the load balancers send requests to this machine
+  ansible.builtin.replace:
+    path: /etc/nginx/conf.d/loadbalancer.conf
+    regexp: "{{ loadbalancer_server_pattern }}"
+    replace: '\1{{ " down" if loadbalancer_traffic == "stop" else "" }};'
+  loop: "{{ groups.loadbalancers }}"
+  delegate_to: "{{ item }}"
+
+- name: Check the Nginx configuration
+  ansible.builtin.command: /usr/sbin/nginx -t
+  loop: "{{ groups.loadbalancers }}"
+  delegate_to: "{{ item }}"
+  changed_when: false
+
+- name: Reload Nginx
+  ansible.builtin.service:
+    name: nginx
+    state: reloaded
+  loop: "{{ groups.loadbalancers }}"
+  delegate_to: "{{ item }}"
+
+- name: Wait until this machine has finished its requests
+  ansible.builtin.command:
+    argv: [ss, -Htn, state, established, dst, "{{ hostvars[inventory_hostname].ansible_host }}"]
+  loop: "{{ groups.loadbalancers }}"
+  delegate_to: "{{ item }}"
+  register: loadbalancer_connections
+  until: loadbalancer_connections.stdout | length == 0
+  retries: 30
+  delay: 1
+  changed_when: false
+  when: loadbalancer_traffic == "stop"

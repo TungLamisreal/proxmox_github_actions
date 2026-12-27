@@ -1,0 +1,31 @@
+---
+- name: Check the backends
+  hosts: backends
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Require a healthy backend that runs the release
+      ansible.builtin.include_role:
+        name: backend
+        tasks_from: verify
+
+- name: Check the frontends
+  hosts: frontends
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Require a healthy frontend that runs the release
+      ansible.builtin.include_role:
+        name: frontend
+        tasks_from: verify
+
+- name: Check the load balancers
+  hosts: loadbalancers
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Look for machines that receive no requests
+      ansible.builtin.command: grep -E '^ +server .* down;$' /etc/nginx/conf.d/loadbalancer.conf
+      register: release_stopped_machines
+      changed_when: false
+      failed_when: release_stopped_machines.rc != 1

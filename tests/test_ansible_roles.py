@@ -47,6 +47,44 @@ def test_frontend_proxies_to_every_backend(size):
     assert upstream(config, "backend_cluster") == [f"192.168.150.{101 + index}:5000" for index in range(size)]
 
 
+def change_traffic(config, machine, traffic):
+    environment = Environment(undefined=StrictUndefined)
+    environment.filters["regex_escape"] = re.escape
+    addresses = {"hostvars": {machine: {"ansible_host": machine}}, "inventory_hostname": machine}
+    pattern = environment.from_string(load(ROLES / "loadbalancer/defaults/main.yml")["loadbalancer_server_pattern"]).render(addresses)
+    task = load(ROLES / "loadbalancer/tasks/traffic.yml")[0]["ansible.builtin.replace"]
+    assert task["regexp"] == "{{ loadbalancer_server_pattern }}"
+    return re.sub(pattern, environment.from_string(task["replace"]).render(loadbalancer_traffic=traffic), config, flags=re.M)
+
+
+def stopped(config):
+    return re.findall(r"server ([\d.]+):\d+ .* down;$", config, re.M)
+
+
+def test_stopping_one_machine_leaves_the_others_untouched():
+    original = render("loadbalancer/templates/loadbalancer.conf.j2", 5, inventory_hostname="lb-01")
+    one = change_traffic(original, "192.168.150.101", "stop")
+    two = change_traffic(change_traffic(one, "192.168.150.101", "stop"), "192.168.150.171", "stop")
+    assert (stopped(original), stopped(one)) == ([], ["192.168.150.101"])
+    assert sorted(stopped(two)) == ["192.168.150.101", "192.168.150.171"]
+    assert change_traffic(two, "192.168.150.171", "start") == one
+    assert change_traffic(one, "192.168.150.101", "start") == original
+
+
+def test_requests_are_counted_on_the_load_balancers():
+    wait = next(task for task in load(ROLES / "loadbalancer/tasks/traffic.yml") if "until" in task)
+    assert wait["loop"] == "{{ groups.loadbalancers }}" and wait["delegate_to"] == "{{ item }}"
+
+
+@pytest.mark.parametrize("play, pool", [(0, "backend"), (1, "frontend")])
+def test_release_stops_traffic_before_and_returns_it_after_the_replacement(play, pool):
+    release = load(ANSIBLE / "playbooks/deploy/release.yml")[play]
+    assert (release["hosts"], release["serial"], release["any_errors_fatal"]) == (f"{pool}s", 1, True)
+    before, after = release["pre_tasks"][-1], release["post_tasks"]
+    assert before["vars"] == {"loadbalancer_traffic": "stop"} and release["roles"] == [pool]
+    assert [task["vars"] for task in after] == [{"loadbalancer_traffic": "start"}]
+
+
 def test_keepalived_uses_the_priority_from_the_inventory():
     template = "loadbalancer/templates/keepalived.conf.j2"
     master = render(template, 3, keepalived_state="MASTER", keepalived_priority=100)
@@ -58,13 +96,11 @@ def test_keepalived_uses_the_priority_from_the_inventory():
 
 @pytest.mark.parametrize("initialized", [True, False])
 def test_backend_container_receives_database_settings_only_after_bootstrap(initialized):
-    tasks = load(ROLES / "backend/tasks/main.yml")
-    container = next(task["community.docker.docker_container"] for task in tasks if "community.docker.docker_container" in task)
     environment = NativeEnvironment(undefined=StrictUndefined)
     environment.filters["bool"] = bool
     config = {"initialized": initialized, "db_host": "192.168.150.100", "db_port": 5432, "db_name": "app",
               "db_user": "user", "db_password": "test", "demo_token": "test"}
-    result = environment.from_string(container["env"]).render(backend_crud_config=config)
+    result = environment.from_string(load(ROLES / "backend/defaults/main.yml")["backend_environment"]).render(backend_crud_config=config)
     assert result == ({"DB_HOST": "192.168.150.100", "DB_PORT": "5432", "DB_NAME": "app", "DB_USER": "user",
                        "DB_PASSWORD": "test", "DEMO_TOKEN": "test"} if initialized else {})
 

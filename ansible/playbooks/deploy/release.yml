@@ -1,0 +1,58 @@
+---
+- name: Replace the backends one at a time
+  hosts: backends
+  become: true
+  gather_facts: false
+  serial: 1
+  any_errors_fatal: true
+  pre_tasks:
+    - name: Get the image while the machine still serves requests
+      ansible.builtin.include_role:
+        name: app_image
+      vars:
+        app_image_name: "{{ backend_image }}"
+
+    - name: Stop sending requests to the machine
+      ansible.builtin.include_role:
+        name: loadbalancer
+        tasks_from: traffic
+      vars:
+        loadbalancer_traffic: stop
+  roles:
+    - backend
+  post_tasks:
+    - name: Send requests to the machine again
+      ansible.builtin.include_role:
+        name: loadbalancer
+        tasks_from: traffic
+      vars:
+        loadbalancer_traffic: start
+
+- name: Replace the frontends one at a time
+  hosts: frontends
+  become: true
+  gather_facts: false
+  serial: 1
+  any_errors_fatal: true
+  pre_tasks:
+    - name: Get the image while the machine still serves requests
+      ansible.builtin.include_role:
+        name: app_image
+      vars:
+        app_image_name: "{{ frontend_image }}"
+
+    - name: Stop sending requests to the machine
+      ansible.builtin.include_role:
+        name: loadbalancer
+        tasks_from: traffic
+      vars:
+        loadbalancer_traffic: stop
+  roles:
+    - frontend
+  post_tasks:
+    - name: Send requests to the machine again
+      ansible.builtin.include_role:
+        name: loadbalancer
+        tasks_from: traffic
+      vars:
+        loadbalancer_traffic: start
