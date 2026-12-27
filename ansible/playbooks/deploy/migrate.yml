@@ -1,0 +1,10 @@
+---
+- name: Update the database schema once
+  hosts: backends[0]
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Run the migration of the selected release
+      ansible.builtin.include_role:
+        name: backend
+        tasks_from: migrate

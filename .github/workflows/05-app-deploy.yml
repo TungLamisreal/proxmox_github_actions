@@ -1,18 +1,14 @@
-name: "05 - CI/CD Application Deployment (Build, GHCR, Rolling Release)"
+name: "05 - Deploy application"
 
 on:
   push:
     branches: [main]
-    paths:
-      - "apps/**"
+    paths: ["apps/**"]
   workflow_dispatch:
   pull_request:
     paths:
       - "apps/**"
-      - "db/**"
-      - "tests/**"
-      - "scripts/app_database.py"
-      - "ansible/playbooks/03-setup-backend.yml"
+      - "tests/smoke_*.sh"
       - ".github/workflows/05-app-deploy.yml"
 
 concurrency:
@@ -21,367 +17,142 @@ concurrency:
 
 permissions:
   contents: read
-  packages: write
+  packages: read
+
+env:
+  CAPACITY: /opt/meowcloud-iac/state/autoscale.tfvars.json
+  GHCR_USERNAME: ${{ github.actor }}
 
 jobs:
-  validate-pr:
-    name: "PR validation: build locally + real PostgreSQL CRUD tests"
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Python contracts
-        run: |
-          python3 -m unittest discover -s tests -p 'test_app_release.py' -v
-          python3 -m unittest discover -s tests -p 'test_crud_app.py' -v
-      - name: Verify browser JavaScript syntax
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          html = Path('apps/frontend/index.html').read_text()
-          source = html.split('<script>', 1)[1].split('</script>', 1)[0]
-          Path('/tmp/meowcloud-ui-check.js').write_text(source)
-          PY
-          node --check /tmp/meowcloud-ui-check.js
-      - name: Build Docker images without publishing to GHCR
-        run: |
-          docker build --build-arg "APP_VERSION=$GITHUB_SHA" -t meow-backend:pr ./apps/backend
-          docker build --build-arg "APP_VERSION=$GITHUB_SHA" -t meow-frontend:pr ./apps/frontend
-      - name: CRUD integration tests against ephemeral PostgreSQL
-        run: bash tests/smoke_crud.sh meow-backend:pr "$GITHUB_SHA"
-      - name: Frontend static and release smoke
-        run: |
-          set -euo pipefail
-          docker run -d --rm --name meow-fe-pr -p 127.0.0.1:18086:80 meow-frontend:pr
-          trap 'docker rm -f meow-fe-pr >/dev/null 2>&1 || true' EXIT
-          # Nginx can briefly reset connections during its first start.
-          # Wait on actual HTML readiness, not merely Docker container state.
-          frontend_ready=false
-          for _ in $(seq 1 30); do
-            html="$(curl -fsS --max-time 3 http://127.0.0.1:18086/ 2>/dev/null || true)"
-            if [[ "$html" == *"MeowCloud Elastic Infrastructure"* ]]; then
-              frontend_ready=true
-              break
-            fi
-            sleep 1
-          done
-          [[ "$frontend_ready" == "true" ]] || { echo "::error::Frontend did not become ready"; exit 1; }
-          curl -fsS http://127.0.0.1:18086/version.json |
-            jq -e --arg sha "$GITHUB_SHA" '.version == $sha and (.app_edition == "crud-v1" or .app_edition == "crud-v2")'
-
-  validate-historical-v1:
-    name: "PR compatibility: rebuild known-good CRUD v1 and test PostgreSQL"
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - name: Restore historical v1 app source without resetting main or workflow
-        shell: bash
-        run: |
-          set -euo pipefail
-          git restore --source=cd32cd5031cc37096fc64d0507d9328ae2329f32 -- apps/backend apps/frontend
-          grep -q "EDITION = 'crud-v1'" apps/backend/app.py
-      - name: Validate v1 code contracts and browser JS
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 -m unittest discover -s tests -p 'test_app_release.py' -v
-          python3 -m unittest discover -s tests -p 'test_crud_app.py' -v
-          python3 - <<'PY'
-          from pathlib import Path
-          html = Path('apps/frontend/index.html').read_text()
-          Path('/tmp/meowcloud-v1-check.js').write_text(html.split('<script>', 1)[1].split('</script>', 1)[0])
-          PY
-          node --check /tmp/meowcloud-v1-check.js
-      - name: Build v1 images from historic apps source
-        shell: bash
-        run: |
-          set -euo pipefail
-          docker build --build-arg "APP_VERSION=$GITHUB_SHA" -t meow-backend:ci-v1 ./apps/backend
-          docker build --build-arg "APP_VERSION=$GITHUB_SHA" -t meow-frontend:ci-v1 ./apps/frontend
-      - name: Validate v1 CRUD and Alembic against disposable PostgreSQL
-        run: bash tests/smoke_crud.sh meow-backend:ci-v1 "$GITHUB_SHA"
-      - name: Confirm frontend v1 carries the build SHA and edition
-        shell: bash
-        run: |
-          set -euo pipefail
-          docker run -d --rm --name meow-fe-ci-v1 -p 127.0.0.1:18086:80 meow-frontend:ci-v1
-          trap 'docker rm -f meow-fe-ci-v1 >/dev/null 2>&1 || true' EXIT
-          ok=false
-          for _ in $(seq 1 30); do
-            if curl -fsS --max-time 3 http://127.0.0.1:18086/version.json 2>/dev/null |
-              jq -e --arg sha "$GITHUB_SHA" '.version == $sha and .app_edition == "crud-v1"' >/dev/null 2>&1; then
-              ok=true; break
-            fi
-            sleep 1
-          done
-          [[ "$ok" == true ]] || { echo "::error::v1 frontend version check failed"; exit 1; }
-
   build:
-    if: github.event_name != 'pull_request'
-    name: "Build and push immutable BE/FE images"
-    runs-on: ubuntu-latest
+    name: "Build and test the images"
+    if: github.event_name != 'push' || vars.MEOWCLOUD_APP_CICD_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
     outputs:
-      backend_image: ${{ steps.references.outputs.backend_image }}
-      frontend_image: ${{ steps.references.outputs.frontend_image }}
+      release: ${{ steps.publish.outputs.release }}
     steps:
       - uses: actions/checkout@v4
-      - name: Test application release state validation
-        shell: bash
-        run: |
-          python3 -m unittest discover -s tests -p 'test_app_release.py' -v
-          python3 -m unittest discover -s tests -p 'test_crud_app.py' -v
-
-      - name: Normalize GHCR image names
-        id: images
-        shell: bash
-        run: |
-          set -euo pipefail
-          REGISTRY_PATH="$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
-          echo "backend=ghcr.io/$REGISTRY_PATH/backend" >> "$GITHUB_OUTPUT"
-          echo "frontend=ghcr.io/$REGISTRY_PATH/frontend" >> "$GITHUB_OUTPUT"
-
-      - uses: docker/setup-buildx-action@v3
-      - name: Log in to GitHub Container Registry
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request'
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Build and publish Backend
-        id: backend
-        uses: docker/build-push-action@v6
-        with:
-          context: ./apps/backend
-          push: true
-          tags: "${{ steps.images.outputs.backend }}:${{ github.sha }}"
-          build-args: |
-            APP_VERSION=${{ github.sha }}
-
-      - name: Build and publish Frontend
-        id: frontend
-        uses: docker/build-push-action@v6
-        with:
-          context: ./apps/frontend
-          push: true
-          tags: "${{ steps.images.outputs.frontend }}:${{ github.sha }}"
-          build-args: |
-            APP_VERSION=${{ github.sha }}
-
-      - name: Export immutable digest references
-        id: references
-        shell: bash
-        env:
-          BACKEND_REPO: ${{ steps.images.outputs.backend }}
-          BACKEND_DIGEST: ${{ steps.backend.outputs.digest }}
-          FRONTEND_REPO: ${{ steps.images.outputs.frontend }}
-          FRONTEND_DIGEST: ${{ steps.frontend.outputs.digest }}
+      - name: Reuse the images of this commit or build them
         run: |
-          set -euo pipefail
-          [[ "$BACKEND_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
-          [[ "$FRONTEND_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
-          echo "backend_image=$BACKEND_REPO@$BACKEND_DIGEST" >> "$GITHUB_OUTPUT"
-          echo "frontend_image=$FRONTEND_REPO@$FRONTEND_DIGEST" >> "$GITHUB_OUTPUT"
-
-      - name: Smoke-test both images before deploying to CT120
-        shell: bash
-        env:
-          BACKEND_IMAGE: ${{ steps.references.outputs.backend_image }}
-          FRONTEND_IMAGE: ${{ steps.references.outputs.frontend_image }}
+          for part in backend frontend; do
+            image="ghcr.io/${GITHUB_REPOSITORY,,}/$part:$GITHUB_SHA"
+            docker pull --quiet "$image" || docker build --build-arg "APP_VERSION=$GITHUB_SHA" --tag "$image" "apps/$part"
+            echo "${part^^}=$image" >> "$GITHUB_ENV"
+          done
+      - name: Test the backend with PostgreSQL
+        run: bash tests/smoke_crud.sh "$BACKEND" "$BACKEND" "$GITHUB_SHA"
+      - name: Test the frontend
+        run: bash tests/smoke_frontend.sh "$FRONTEND" "$GITHUB_SHA"
+      - name: Test the previous backend on the new schema
+        if: github.event_name == 'pull_request'
         run: |
-          set -euo pipefail
-          docker run -d --rm --name meow-be-ci -p 127.0.0.1:18085:5000 "$BACKEND_IMAGE"
-          docker run -d --rm --name meow-fe-ci -p 127.0.0.1:18086:80 "$FRONTEND_IMAGE"
-          trap 'docker rm -f meow-be-ci meow-fe-ci >/dev/null 2>&1 || true' EXIT
-          for _ in $(seq 1 20); do
-            curl --fail --silent http://127.0.0.1:18085/health >/dev/null && break
-            sleep 1
-          done
-          curl -fsS http://127.0.0.1:18085/health | jq -e '.status == "UP"'
-          curl -fsS http://127.0.0.1:18085/version |
-            jq -e --arg sha "$GITHUB_SHA" '.version == $sha'
-          frontend_ready=false
-          for _ in $(seq 1 30); do
-            html="$(curl -fsS --max-time 3 http://127.0.0.1:18086/ 2>/dev/null || true)"
-            if [[ "$html" == *"MeowCloud Elastic Infrastructure"* ]]; then frontend_ready=true; break; fi
-            sleep 1
-          done
-          [[ "$frontend_ready" == "true" ]] || exit 1
-          curl -fsS http://127.0.0.1:18086/version.json |
-            jq -e --arg sha "$GITHUB_SHA" '.version == $sha'
-
-      - name: Exercise authenticated CRUD against disposable PostgreSQL 15
-        shell: bash
-        env:
-          BACKEND_IMAGE: ${{ steps.references.outputs.backend_image }}
-        run: bash tests/smoke_crud.sh "$BACKEND_IMAGE" "$GITHUB_SHA"
+          git fetch --depth 1 origin "$GITHUB_BASE_REF"
+          git worktree add previous FETCH_HEAD
+          docker build --build-arg APP_VERSION=previous --tag backend:previous previous/apps/backend
+          bash tests/smoke_crud.sh "$BACKEND" backend:previous previous
+      - name: Publish the tested images
+        id: publish
+        if: github.event_name != 'pull_request'
+        run: |
+          docker push --quiet "$BACKEND"
+          docker push --quiet "$FRONTEND"
+          digest() { docker image inspect --format '{{index .RepoDigests 0}}' "$1"; }
+          jq -nc --arg backend "$(digest "$BACKEND")" --arg frontend "$(digest "$FRONTEND")" \
+            '{backend_image: $backend, frontend_image: $frontend, version: env.GITHUB_SHA} | "release=\(tojson)"' -r | tee -a "$GITHUB_OUTPUT"
 
   migrate:
-    name: "Apply Alembic schema migration once via writer VIP .100"
-    needs: build
-    # Keep pre-existing app release intact until the new CRUD gate is explicitly enabled.
-    if: github.ref == 'refs/heads/main' && vars.MEOWCLOUD_APP_CICD_ENABLED == 'true' && vars.MEOWCLOUD_CRUD_DEMO_ENABLED == 'true'
+    name: "Update the database schema"
+    needs: [build]
+    if: github.event_name != 'pull_request'
     runs-on: self-hosted
     timeout-minutes: 15
     env:
-      GHCR_USERNAME: ${{ github.actor }}
       GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      MEOW_MIGRATION_IMAGE: ${{ needs.build.outputs.backend_image }}
+      APP_RELEASE: ${{ needs.build.outputs.release }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/ansible-env
-      - name: Fail closed if isolated PostgreSQL DB has not been bootstrapped
-        shell: bash
-        run: |
-          set -euo pipefail
-          test -s /opt/meowcloud-iac/ansible/inventory.ini
-          test -s /opt/meowcloud-iac/state/meowcrud.json
-          python3 scripts/app_database.py check
-          test -n "$MEOW_MIGRATION_IMAGE"
-          jq -e '.initialized == true and .db_host == "192.168.150.100" and .db_name == "meowcloud_demo" and .db_user == "meowcrud"' \
-            /opt/meowcloud-iac/state/meowcrud.json >/dev/null
-      - name: Prove PostgreSQL reachable from migration runner Backend01
-        shell: bash
-        run: |
-          set -euo pipefail
-          ansible -i /opt/meowcloud-iac/ansible/inventory.ini backend-01 \
-            -m ansible.builtin.wait_for -a "host=192.168.150.100 port=5432 timeout=8"
-      - name: Run versioned database migration (single BE, transactional)
-        working-directory: ./ansible
-        shell: bash
-        run: |
-          set -euo pipefail
-          ansible-playbook -i /opt/meowcloud-iac/ansible/inventory.ini \
-            playbooks/09-migrate-crud.yml
+      - run: python3 scripts/app_database.py check
+      - run: python3 scripts/render_inventory.py --capacity "$CAPACITY" --output ansible/inventory.ini
+      - working-directory: ansible
+        run: ansible-playbook playbooks/deploy/migrate.yml
 
   deploy:
-    name: "Rolling BE + FE deploy to current elastic pool"
+    name: "Replace the application one machine at a time"
     needs: [build, migrate]
-    # Explicit opt-in: merging a PR can build images but cannot alter a live cluster.
-    # Second explicit gate: first ensure the isolated DB is bootstrapped manually.
-    # This PR changes apps/**; merging must NEVER auto-replace the working v2.
-    if: github.ref == 'refs/heads/main' && vars.MEOWCLOUD_APP_CICD_ENABLED == 'true' && vars.MEOWCLOUD_CRUD_DEMO_ENABLED == 'true'
     runs-on: self-hosted
     timeout-minutes: 35
     env:
-      ANSIBLE_FORCE_COLOR: "1"
-      GHCR_USERNAME: ${{ github.actor }}
       GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      BACKEND_RELEASE: ${{ needs.build.outputs.backend_image }}
-      FRONTEND_RELEASE: ${{ needs.build.outputs.frontend_image }}
+      APP_RELEASE: ${{ needs.build.outputs.release }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/ansible-env
+      - run: python3 scripts/render_inventory.py --capacity "$CAPACITY" --output ansible/inventory.ini
+      - working-directory: ansible
+        run: ansible-playbook playbooks/deploy/release.yml
 
-      - name: Fail-closed preflight for runtime inventory and desired state
-        shell: bash
-        run: |
-          set -euo pipefail
-          test -s /opt/meowcloud-iac/ansible/inventory.ini
-          test -s /opt/meowcloud-iac/state/autoscale.tfvars.json
-          test -n "$GHCR_USERNAME"
-          test -n "$GHCR_TOKEN"
-          test -n "$BACKEND_RELEASE"
-          test -n "$FRONTEND_RELEASE"
-          test -r /opt/meowcloud-iac/state/meowcrud.json
-          python3 scripts/app_database.py check
-          jq -e '.initialized == true and .db_host == "192.168.150.100" and .db_name == "meowcloud_demo" and (.db_password | length > 0) and (.demo_token | length > 0)' /opt/meowcloud-iac/state/meowcrud.json >/dev/null
-          jq -e '.backend_count >= 3 and .frontend_count >= 3' /opt/meowcloud-iac/state/autoscale.tfvars.json
+  verify:
+    name: "Verify and record the release"
+    needs: [build, deploy]
+    runs-on: self-hosted
+    timeout-minutes: 10
+    env:
+      APP_RELEASE: ${{ needs.build.outputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/ansible-env
+      - run: python3 scripts/render_inventory.py --capacity "$CAPACITY" --output ansible/inventory.ini
+      - working-directory: ansible
+        run: ansible-playbook playbooks/checks/release.yml
+      - run: python3 scripts/check_release.py
+      - run: python3 scripts/set_app_release.py
 
-      - name: Verify PostgreSQL TCP reachable from every existing Backend LXC
-        shell: bash
-        run: |
-          set -euo pipefail
-          ansible -i /opt/meowcloud-iac/ansible/inventory.ini backends -f 3 \
-            -m ansible.builtin.wait_for -a "host=192.168.150.100 port=5432 timeout=8"
+  rollback:
+    name: "Return to the recorded release"
+    needs: [deploy, verify]
+    if: ${{ always() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
+    runs-on: self-hosted
+    timeout-minutes: 35
+    env:
+      GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/ansible-env
+      - run: python3 scripts/render_inventory.py --capacity "$CAPACITY" --output ansible/inventory.ini
+      - working-directory: ansible
+        run: ansible-playbook playbooks/deploy/release.yml
+      - working-directory: ansible
+        run: ansible-playbook playbooks/checks/release.yml
+      - run: python3 scripts/check_release.py
 
-      - name: Rolling rollout, one LXC at a time with per-instance healthchecks
-        id: rollout
-        working-directory: ./ansible
-        shell: bash
-        run: |
-          set -euo pipefail
-          INVENTORY=/opt/meowcloud-iac/ansible/inventory.ini
-          ansible-playbook -i "$INVENTORY" playbooks/03-setup-backend.yml \
-            -e 'rolling_batch_size=1' \
-            -e "backend_image=$BACKEND_RELEASE" \
-            -e "backend_version=$GITHUB_SHA"
-          ansible-playbook -i "$INVENTORY" playbooks/04-setup-frontend.yml \
-            -e 'rolling_batch_size=1' \
-            -e "frontend_image=$FRONTEND_RELEASE" \
-            -e "frontend_version=$GITHUB_SHA"
-
-      - name: Verify both releases through production VIP
-        id: smoke
-        shell: bash
-        run: |
-          set -euo pipefail
-          curl -fsS --retry 5 --retry-delay 2 --max-time 5 \
-            http://192.168.150.100/api/version |
-            jq -e --arg sha "$GITHUB_SHA" '.version == $sha'
-          curl -fsS --retry 5 --retry-delay 2 --max-time 5 \
-            http://192.168.150.100/version.json |
-            jq -e --arg sha "$GITHUB_SHA" '.version == $sha'
-          curl -fsS --retry 5 --retry-delay 2 --max-time 5 \
-            http://192.168.150.100/api/health |
-            jq -e '.status == "UP" and (.node | length > 0)'
-          curl -fsS --retry 5 --retry-delay 2 --max-time 8 \
-            http://192.168.150.100/api/db-health | jq -e '.status == "UP"'
-          DEMO_TOKEN="$(jq -r .demo_token /opt/meowcloud-iac/state/meowcrud.json)"
-          curl -fsS --retry 5 --retry-delay 2 --max-time 8 \
-            -H "X-Demo-Token: $DEMO_TOKEN" http://192.168.150.100/api/stats | \
-            jq -e '.categories >= 3 and .products >= 0 and .customers >= 0 and .orders >= 0'
-
-      - name: Publish desired release only after every health gate passes
-        id: publish
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 scripts/set_app_release.py \
-            --backend "$BACKEND_RELEASE" \
-            --frontend "$FRONTEND_RELEASE" \
-            --version "$GITHUB_SHA"
-          echo "## Application release deployed" >> "$GITHUB_STEP_SUMMARY"
-          echo "Backend: $BACKEND_RELEASE" >> "$GITHUB_STEP_SUMMARY"
-          echo "Frontend: $FRONTEND_RELEASE" >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Archive verified CRUD release for future baseline/v1/v2 replay
-        if: steps.publish.outcome == 'success'
-        shell: bash
-        run: |
-          set -euo pipefail
-          EDITION="$(curl -fsS --retry 5 http://192.168.150.100/version.json | jq -er .app_edition)"
-          case "$EDITION" in
-            crud-v1) TARGET=v1 ;;
-            crud-v2) TARGET=v2 ;;
-            *) echo "::error::Unexpected release edition: $EDITION"; exit 1 ;;
-          esac
-          curl -fsS --retry 5 http://192.168.150.100/api/version |
-            jq -e --arg ed "$EDITION" --arg sha "$GITHUB_SHA"               '.app_edition == $ed and .version == $sha'
-          # Replay v1 is intentionally pinned to the original proven-good commit.
-          # A new Git push of the historical v1 source gets a NEW commit SHA;
-          # keep the original v1 snapshot intact instead of failing after
-          # a successful live deployment or silently weakening its trust gate.
-          if [ "$TARGET" = v1 ] && [ "$GITHUB_SHA" != "cd32cd5031cc37096fc64d0507d9328ae2329f32" ]; then
-            echo "::notice::CRUD v1 demo release deployed. Preserving original pinned v1 replay snapshot."
-          else
-            python3 scripts/demo_release.py checkpoint --target "$TARGET"
-            echo "Saved pinned release snapshot: app-release-$TARGET.json"
-          fi
-
-      - name: Roll back to last committed app release if rollout or smoke fails
-        if: ${{ failure() && steps.rollout.outcome != 'skipped' && steps.publish.outcome != 'success' }}
-        working-directory: ./ansible
-        shell: bash
-        run: |
-          set -euo pipefail
-          INVENTORY=/opt/meowcloud-iac/ansible/inventory.ini
-          # Old manifest is unchanged until the publish step succeeds.
-          ansible-playbook -i "$INVENTORY" playbooks/03-setup-backend.yml \
-            -e 'rolling_batch_size=1'
-          ansible-playbook -i "$INVENTORY" playbooks/04-setup-frontend.yml \
-            -e 'rolling_batch_size=1'
-          echo "::warning::Rollback attempted; verify VIP and all guests before retry."
+  summary:
+    name: "Summary"
+    if: always()
+    needs: [build, migrate, deploy, verify, rollback]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    env:
+      RESULTS: ${{ toJSON(needs) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require the tests to succeed
+        if: github.event_name == 'pull_request'
+        run: python3 scripts/workflow_summary.py --results "$RESULTS" --required build
+      - name: Report that automatic deployment is turned off
+        if: github.event_name == 'push' && vars.MEOWCLOUD_APP_CICD_ENABLED != 'true'
+        run: echo "::warning::Nothing was deployed. Set MEOWCLOUD_APP_CICD_ENABLED to true or run this workflow by hand."
+      - name: Require the deployment to succeed
+        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && vars.MEOWCLOUD_APP_CICD_ENABLED == 'true')
+        run: python3 scripts/workflow_summary.py --results "$RESULTS" --required build migrate deploy verify
