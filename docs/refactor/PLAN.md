@@ -741,9 +741,12 @@ Ba node là máy ảo trên cùng một máy tính, dùng chung CPU và SSD. Ch�
 | Nginx trên cả hai LB | Sau khi máy qua healthcheck | Trước tiên, rồi chờ hết request |
 | Prometheus | Sau khi máy qua healthcheck; thiếu thì tính sai tải | Sau khi rút khỏi LB |
 | Database | Không cần: `pg_hba` cho cả dải `192.168.150.0/24` | Không cần |
+| Firewall Proxmox | Không cần: `ipset_backend` đã có .101 đến .170, `ipset_frontend` đã có .171 đến .250; Terraform tự gắn nhóm luật cho máy mới | Terraform tự gỡ |
 | Nginx trong container frontend | Không cần sau khi bỏ khối `/api/` | Không cần |
 
 Nginx trong container frontend cũng giữ danh sách backend, nhưng LB đã gửi `/api/` thẳng tới backend. Đề xuất bỏ khối này bằng một commit riêng, để thêm backend không phải sửa mọi frontend.
+
+Các nhóm luật và danh sách IP của firewall được tạo tay trên Proxmox, không có trong repo. Đưa vào repo ở PR 16 (Proxmox access).
 
 **Input của `03`:** `backend` và `frontend` là số máy đích; `check_load` (vòng lặp đặt `true`, chạy tay mặc định `false`).
 **Luồng:** `create` ghi capacity đề xuất vào file tạm và chạy luật `scale-out` → `configure` cài máy mới và kiểm tra ngay trên máy đó, đạt thì mới thêm vào LB và Prometheus → `verify` kiểm tra qua LB và VIP, đạt thì mới ghi capacity chính.
