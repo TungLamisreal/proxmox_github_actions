@@ -489,7 +489,20 @@ verify:    VIP → định danh, dịch vụ từng máy → ghi capacity
 
 Lần chạy 01 cuối cũng áp dụng PR 64: Prometheus đọc `node_exporter` mỗi 15 giây, `lxc_backends` và `lxc_frontends` mỗi 5 giây, mọi target `up`.
 
-**Chưa kiểm chứng:** failover trên máy thật; mới thử bằng container trong CI.
+**Failover trên máy thật, ngày 2026-12-27, dừng có trật tự bằng `docker stop` trên db-01**
+
+| Giờ UTC | Sự kiện |
+|---|---|
+| 18:16:57 | Bắt đầu dừng Patroni trên db-01 |
+| 18:16:59 | db-02 trả lời là máy chính; VIP `:5432` ngừng nhận kết nối |
+| 18:17:03 | VIP nhận kết nối lại, gián đoạn đo được 3,8 giây |
+| 18:17:38 → 18:17:44 | Bật lại db-01; nó tự thành bản sao, lag 0, sau khoảng 6 giây |
+
+- Cách đo: từ backend-01, mở kết nối PostgreSQL qua VIP mỗi 0,2 giây. Trên db-02 đã thử tạo bảng và ghi một dòng rồi `ROLLBACK`.
+- HAProxy cần hai lần kiểm tra đạt, cách nhau 2 giây, mới chuyển sang db-02; đây là phần lớn thời gian gián đoạn.
+- Sau lần thử, db-02 là máy chính, timeline 2.
+
+**Chưa kiểm chứng trên máy thật:** db-01 mất điện đột ngột. Khi đó phải chờ khóa leader hết hạn (`ttl: 30`) nên lâu hơn, và replication bất đồng bộ có thể mất giao dịch cuối. Chưa đo từ app, vì app trên lab còn là image mẫu chưa dùng DB.
 
 ### PR 10: Workflow 05
 
