@@ -80,7 +80,7 @@
 | | 8 | Workflow 01, phần phụ | Xong (PR 61) |
 | Database | 9 | **Workflow 06** → lab L2 | Xong (PR 62, 63) |
 | Ứng dụng | 10 | **Workflow 05** → lab L3 | Xong (PR 65) |
-| Autoscale | 11 | **Workflow 03** | Chưa làm |
+| Autoscale | 11 | **Workflow 03** | Code xong, chờ CI và chạy thật |
 | | 12 | **Workflow 04** → lab L4 | Chưa làm |
 | | 13 | **Webhook** → lab L5 | Chưa làm |
 | Hoàn thiện | 14 | Keepalived theo dõi HAProxy | Chưa làm |
@@ -647,7 +647,7 @@ App hiện tại thêm file `apps/backend/migrate`, bên trong gọi Alembic. An
 
 ### Thiết kế autoscale (dùng cho PR 11, 12, 13)
 
-**Trạng thái:** thiết kế ngày 2026-12-28, chờ duyệt.
+**Trạng thái:** đã duyệt ngày 2026-12-28.
 
 ```
 VÒNG LẶP trên CT120, mỗi 15 giây, không lưu trạng thái
@@ -741,7 +741,8 @@ Ba node là máy ảo trên cùng một máy tính, dùng chung CPU và SSD. Ch�
 
 | Tạo | Sửa | Xóa |
 |---|---|---|
-| `scripts/meowcloud/scaling.py`: `machines_needed()`; `scripts/meowcloud/placement.py`: `choose_nodes()` | Viết lại `03`, `select_best_node.py`; thêm `memory_request_mb` và ngưỡng scale vào `cluster.json` | Test so chuỗi của `03`, thay bằng test hành vi |
+| `scripts/meowcloud/scaling.py`: tính số máy; `placement.py`: chọn node; `scripts/plan_scale_out.py`: gộp hai phần, không thay đổi gì | Viết lại `03`; mục `scaling` và `memory_request_mb` trong `cluster.json` | `select_best_node.py` |
+| `playbooks/deploy/drain.yml`, `playbooks/checks/pools.yml` | Role `observer` tách `prometheus.yml` và `grafana.yml`; role `frontend` bỏ khối `/api/` | |
 
 **Những nơi phải biết máy mới**
 
@@ -761,6 +762,19 @@ Các nhóm luật và danh sách IP của firewall được tạo tay trên Prox
 **Luồng:** `create` ghi capacity đề xuất vào file tạm và chạy luật `scale-out` → `configure` cài máy mới và kiểm tra ngay trên máy đó, đạt thì mới thêm vào LB và Prometheus → `verify` kiểm tra qua LB và VIP, đạt thì mới ghi capacity chính.
 **Bù trừ (`cleanup`):** lưu chẩn đoán không chứa secret → sinh inventory từ capacity cũ → cập nhật LB và Prometheus → apply root `app` bằng capacity cũ với luật `scale-in` và đúng danh sách VMID vừa tạo → kiểm tra pool cũ và VIP. Workflow vẫn đỏ.
 **Test:** lỗi trước apply (không có gì để dọn), giữa apply (fail-closed), sau apply (bù trừ), ghi capacity lỗi (bù trừ), bù trừ lỗi (đỏ, có hướng dẫn); tải giảm trước khi tạo thì không tạo; các mẫu tải và cách chọn node trong hai bảng trên.
+
+**Trạng thái:** code xong ngày 2026-12-28, chờ CI và lab L4. Đã đọc thử số liệu thật của cụm bằng code mới: 4 máy thêm được đặt vào node1, node2, node3, node1.
+
+| Test cũ | Test mới |
+|---|---|
+| `test_select_best_node` | `test_placement`, `test_plan_scale_out` |
+| `test_autoscale_ram_reserve` (so chuỗi 1024) | `test_placement`: mức chừa và số liệu đo trên lab |
+| `test_scaleout_frontend_healthcheck` (so chuỗi `curl`) | `checks/pools.yml`, chạy thật trong `tests/rolling_release` |
+| `test_frontend_proxies_to_every_backend` | `test_only_the_load_balancers_keep_a_list_of_backends` |
+
+**Chưa kiểm chứng:** Terraform thật với luật `scale-in` trong `cleanup`; phần Prometheus của `checks/pools.yml`; thời gian chạy. Webhook cũ gọi `03` bằng input cũ nên không dùng được nữa; vẫn tắt tới PR 13.
+
+**Lab L4:** thêm 1 backend → thêm 1 backend và 1 frontend trong lúc gửi request → chạy lại cùng số máy (không đổi gì) → `check_load` khi rảnh (không tạo gì) → làm hỏng bước cài để xem `cleanup`. Bớt máy cần `04` mới, nên giữ các máy đã thêm tới PR 12 hoặc dựng lại.
 
 **Tốc độ:** bản cũ mất 137 đến 446 giây (31/10 đến 9/11), trong đó Terraform chỉ 25 đến 41 giây; phần còn lại là chạy playbook lên cả máy cũ. Mục tiêu khoảng 2 phút.
 

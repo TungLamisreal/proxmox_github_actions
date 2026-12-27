@@ -220,9 +220,9 @@ Sau 01, `/` là trang mặc định của Nginx. Giao diện MeowCloud chỉ có
 | 05 migrate | Schema DB | Migration lỗi | Mã lỗi của lệnh `migrate` | Fail-closed, forward-fix | Thủ công |
 | 05 deploy, verify | Container ứng dụng, upstream của LB | Máy không khỏe, VIP trả sai version | Healthcheck từng máy, image đang chạy, VIP | Rollback về `app-release.json` rồi kiểm tra lại; workflow vẫn đỏ | Tự động |
 | 05 rollback | Như trên | Bản cũ cũng không khỏe | Cùng playbook kiểm tra | Fail-closed, máy lỗi ở lại trạng thái `down` | Thủ công |
-| 03 provision | LXC mới | Apply dở dang | `attempted` và không `applied` | Fail-closed; lần sau gate chặn vì state lệch capacity | Thủ công |
-| 03 configure, healthcheck | LXC mới, upstream LB, target Prometheus | Cài đặt lỗi, máy không khỏe | Healthcheck 3 lớp | Bù trừ: lưu chẩn đoán, gỡ khỏi LB và Prometheus, xóa đúng VMID vừa tạo, kiểm tra pool cũ | Tự động |
-| 03 compensate | Như trên | Plan xóa sai máy | Gate so danh sách VMID chính xác | Fail-closed | Thủ công |
+| 03 create | LXC mới | Apply dở dang | `attempted` và không `applied` | Fail-closed; lần sau dừng vì máy đã có trên Proxmox mà chưa ghi vào capacity | Thủ công |
+| 03 configure, verify | LXC mới, upstream LB, target Prometheus | Cài đặt lỗi, máy không khỏe | Healthcheck 3 lớp | Bù trừ: lưu chẩn đoán, gỡ khỏi LB và Prometheus, xóa đúng VMID vừa tạo, kiểm tra pool cũ | Tự động |
+| 03 cleanup | Như trên | Plan xóa sai máy | Gate so danh sách VMID chính xác | Fail-closed | Thủ công |
 | 04 drain | Upstream LB | LB lỗi | `nginx -t`, probe VIP | Rollback cấu hình LB theo capacity cũ | Tự động |
 | 04 destroy | Một LXC | Destroy lỗi | State, API Proxmox | Fail-closed | Thủ công |
 | 00 build | Template Proxmox | Packer lỗi | Exit code, marker template | Fail-closed, không xóa template đang dùng | Thủ công |
