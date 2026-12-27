@@ -693,19 +693,26 @@ Mô phỏng một giờ, backend, giả định `03` mất 180 giây và `04` m�
 
 Lấy số liệu 5 phút gần nhất từ Proxmox (`rrddata`), không lấy một thời điểm.
 
-1. Loại node không online, CPU trung bình từ 80%, hoặc RAM còn lại sau khi đặt máy dưới 1024 MB.
-2. Chọn node đang có ít máy tăng thêm nhất.
-3. Bằng nhau thì chọn node còn nhiều RAM nhất.
-4. Không node nào đạt: không tạo máy, `03` đỏ và ghi rõ node nào thiếu gì.
+1. RAM trống của node = RAM còn dùng được trừ phần các máy ảo (VM) trên node **còn có thể xin thêm**. Mỗi VM luôn được tính đủ mức cấp, ví dụ db-01 là 2048 MB dù đang giữ 1697 MB.
+2. Loại node không online, CPU trung bình từ 80%, hoặc RAM trống sau khi đặt máy dưới 768 MB.
+3. Chọn node đang có ít máy tăng thêm nhất.
+4. Bằng nhau thì chọn node còn nhiều RAM nhất.
+5. Không node nào đạt: không tạo máy, `03` đỏ và ghi rõ node nào thiếu gì.
 
 Thay cho công thức điểm `0,55 / 0,45 / 0,18` trong `select_best_node.py`, vì không có căn cứ cho ba con số này.
 
-RAM tính cho mỗi máy mới: 512 MB (`memory_request_mb` trong `cluster.json`), trần của máy vẫn là 1024 MB. Đo ngày 2026-12-28: backend dùng tối đa 200 MB, frontend 133 MB trong 12 giờ, tải nhẹ. RAM còn trống: node1 3152 MB, node2 1858 MB, node3 1888 MB.
+RAM tính cho mỗi máy mới: 512 MB (`memory_request_mb` trong `cluster.json`), trần của máy vẫn là 1024 MB. Đo ngày 2026-12-28: backend dùng tối đa 200 MB, frontend 133 MB trong 12 giờ, tải nhẹ. RAM còn dùng được: node1 3152 MB, node2 1858 MB, node3 1888 MB.
 
 | RAM tính cho mỗi máy | Thêm 2 backend và 2 frontend |
 |---|---|
 | 1024 MB (hiện tại) | node1, node1, từ chối, từ chối |
-| 512 MB (đề xuất) | node1, node3, node2, node1 |
+| 512 MB, tính đủ VM, chừa 768 MB (đề xuất) | node1, node3, node2, node1 |
+
+**Vì sao tính đủ VM:** VM lấy RAM rồi hầu như không trả lại node, kể cả khi bên trong chỉ là cache. Hai VM database tăng từ 442 lên khoảng 1500 MB khi 06 cài xong. Nếu chỉ nhìn số hiện tại thì ngay sau khi dựng lại cụm, node2 và node3 trông trống hơn thật khoảng 1 GB. LXC không bị vậy, vì cache của LXC là cache của node và lấy lại được.
+
+**Vì sao chừa 768 MB:** với 1024 MB, node2 và node3 nằm đúng ranh giới, lúc đạt lúc không theo dao động khoảng 100 MB. Phần này dành cho hệ thống và Ceph OSD.
+
+**Rủi ro có sẵn:** `osd_memory_target` là 4 GB trên node 7,7 GB. OSD đang dùng 1,1 đến 1,3 GB và được phép tăng tiếp. Đề xuất hạ xuống 2 GB; đây là thay đổi trên cụm, chờ duyệt riêng.
 
 Ba node là máy ảo trên cùng một máy tính, dùng chung CPU và SSD. Chọn node giúp tránh hết RAM và chia rủi ro, không tạo thêm sức mạnh phần cứng.
 
