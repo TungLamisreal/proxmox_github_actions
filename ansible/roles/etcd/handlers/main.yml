@@ -1,0 +1,7 @@
+- name: Restart etcd one member at a time
+  ansible.builtin.shell: >-
+    systemctl restart meowcloud-etcd &&
+    timeout 90 sh -c 'until etcdctl endpoint health; do sleep 2; done'
+  environment: "{{ etcd_client_environment }}"
+  throttle: 1
+  when: not etcd_service.changed

@@ -31,7 +31,6 @@ def lab(tmp_path, monkeypatch):
     monkeypatch.setattr(preflight, "VAULT_PASSWORD_FILE", vault)
     monkeypatch.setattr(preflight, "STATE_DIRECTORY", state)
     monkeypatch.setattr(preflight, "webhook_is_active", lambda: False)
-    monkeypatch.setattr(preflight, "patroni_marker", lambda *_: "absent")
     for name in (*CREDENTIALS, "CLOUDFLARE_TUNNEL_TOKEN"):
         monkeypatch.setenv(name, "test")
 
@@ -166,23 +165,6 @@ def test_removed_half_created_machine_no_longer_blocks(lab):
 def test_damaged_state_is_refused(lab, capsys):
     (lab.state / "app.tfstate").write_text("{")
     assert "app.tfstate" in lab.problems(capsys)
-
-
-@pytest.mark.parametrize("marker, reason", [("present", "Patroni"), ("unknown", "SSH")])
-def test_existing_database_must_be_proved_unmanaged(lab, monkeypatch, capsys, marker, reason):
-    lab.guests.append(guest(272, "qemu"))
-    lab.record("platform.tfstate", (MACHINE, 272, False))
-    monkeypatch.setattr(preflight, "patroni_marker", lambda *_: marker)
-    output = lab.problems(capsys)
-    assert "272" in output and reason in output
-
-
-@pytest.mark.parametrize("code, output, expected", [
-    (0, "present\n", "present"), (0, "absent\n", "absent"), (0, "", "unknown"), (255, "", "unknown"), (1, "absent\n", "unknown")])
-def test_marker_is_unknown_unless_ssh_answers_clearly(monkeypatch, code, output, expected):
-    result = preflight.subprocess.CompletedProcess([], code, output, "")
-    monkeypatch.setattr(preflight.subprocess, "run", lambda *_, **__: result)
-    assert preflight.patroni_marker("192.168.150.71", "key") == expected
 
 
 @pytest.mark.parametrize("position", [0, 1, 2])

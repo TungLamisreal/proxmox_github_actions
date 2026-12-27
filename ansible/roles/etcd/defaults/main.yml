@@ -1,0 +1,8 @@
+etcd_pki_directory: "{{ lookup('ansible.builtin.env', 'DATABASE_PKI_DIRECTORY') }}"
+etcd_members: "{{ groups.databases + groups.monitoring }}"
+etcd_client_environment:
+  ETCDCTL_API: "3"
+  ETCDCTL_CACERT: /etc/meowcloud/tls/ca.pem
+  ETCDCTL_CERT: /etc/meowcloud/tls/etcd-server.pem
+  ETCDCTL_KEY: /etc/meowcloud/tls/etcd-server-key.pem
+  ETCDCTL_ENDPOINTS: "https://{{ etcd_members | map('extract', hostvars, 'ansible_host') | join(':2379,https://') }}:2379"

@@ -2,27 +2,13 @@
 import argparse
 import os
 from pathlib import Path
-import subprocess
 
-from meowcloud.config import FIXED_GROUPS, POOLS, address, elastic_vmids, load_cluster, vmid
+from meowcloud.config import FIXED_GROUPS, POOLS, elastic_vmids, load_cluster, vmid
 from meowcloud.proxmox import api_get, select_app_template
 from meowcloud.runner import (
-    STATE_DIRECTORY, missing_credentials, missing_files, stop_on, terraform_machines, webhook_is_active)
+    STATE_DIRECTORY, VAULT_PASSWORD_FILE, missing_credentials, missing_files, stop_on, terraform_machines,
+    webhook_is_active)
 from meowcloud.state import StateError
-
-VAULT_PASSWORD_FILE = Path("/home/github-runner/.vault_pass")
-TAKEOVER_MARKER = "/opt/meowcloud-patroni/takeover.lock"
-
-
-def patroni_marker(host, key):
-    result = subprocess.run(
-        ["ssh", "-i", key, "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
-         "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", f"root@{host}",
-         f"if test -e {TAKEOVER_MARKER}; then echo present; else echo absent; fi"],
-        capture_output=True, text=True, check=False,
-    )
-    answer = result.stdout.strip()
-    return answer if result.returncode == 0 and answer in ("present", "absent") else "unknown"
 
 
 def check_runner(cluster):
@@ -75,18 +61,6 @@ def check_machines(cluster, existing):
                    "If it holds no data, delete it in Proxmox, then run this workflow again.")
 
 
-def check_databases(cluster, existing):
-    for index in range(cluster["groups"]["database"]["count"]):
-        machine = vmid(cluster, "database", index)
-        if machine not in existing:
-            continue
-        marker = patroni_marker(address(cluster, "database", index), cluster["ssh"]["guest_key"])
-        if marker == "present":
-            yield f"Database {machine} is managed by Patroni. This workflow must not touch it."
-        elif marker == "unknown":
-            yield f"Database {machine} exists but SSH cannot tell whether Patroni manages it."
-
-
 def main():
     parser = argparse.ArgumentParser(description="Check everything provisioning needs before Terraform changes anything")
     parser.add_argument("--github-output", type=Path, required=True)
@@ -106,7 +80,6 @@ def main():
             problems.append(f"No usable app template among {cluster['templates']['app']}. Run workflow 00.")
         problems += check_templates(cluster, guests, online_nodes)
         problems += check_machines(cluster, existing)
-        problems += check_databases(cluster, existing)
 
     stop_on(problems)
     with args.github_output.open("a", encoding="utf-8") as output:

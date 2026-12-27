@@ -1,0 +1,58 @@
+- name: Read the filesystem of the data disk
+  ansible.builtin.command: "blkid -s TYPE -o value {{ patroni_disk }}"
+  register: patroni_filesystem
+  failed_when: patroni_filesystem.rc not in [0, 2]
+  changed_when: false
+
+- name: Refuse a disk with an unknown filesystem
+  ansible.builtin.assert:
+    that: patroni_filesystem.stdout | trim in ['', 'ext4']
+    fail_msg: "{{ patroni_disk }} contains {{ patroni_filesystem.stdout }}. Nothing was changed."
+
+- name: Format an empty data disk
+  community.general.filesystem:
+    fstype: ext4
+    dev: "{{ patroni_disk }}"
+    force: false
+  when: patroni_filesystem.stdout | trim == ''
+
+- name: Mount the data disk
+  ansible.posix.mount:
+    path: "{{ patroni_storage }}"
+    src: "{{ patroni_disk }}"
+    fstype: ext4
+    opts: defaults,noatime
+    state: mounted
+
+- name: Look for an existing PostgreSQL cluster
+  ansible.builtin.stat:
+    path: "{{ patroni_storage }}/data/PG_VERSION"
+  register: patroni_existing_cluster
+
+- name: Look for the Patroni ownership marker
+  ansible.builtin.stat:
+    path: "{{ patroni_ownership_marker }}"
+  register: patroni_ownership
+
+- name: Refuse a PostgreSQL cluster that Patroni did not create
+  ansible.builtin.assert:
+    that: patroni_ownership.stat.exists or not patroni_existing_cluster.stat.exists
+    fail_msg: >-
+      {{ patroni_storage }} on {{ inventory_hostname }} holds a PostgreSQL cluster that Patroni did not create.
+      Its data was not changed. Back it up if you need it, then recreate the machines with workflow 02 and 01.
+
+- name: Give the data disk to PostgreSQL
+  ansible.builtin.file:
+    path: "{{ patroni_storage }}"
+    state: directory
+    owner: '70'
+    group: '70'
+    mode: '0700'
+
+- name: Record that Patroni owns the data disk
+  ansible.builtin.copy:
+    content: ""
+    dest: "{{ patroni_ownership_marker }}"
+    owner: root
+    group: root
+    mode: '0600'

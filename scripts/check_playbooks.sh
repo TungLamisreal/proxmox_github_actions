@@ -11,20 +11,11 @@ fi
 
 failed=()
 for playbook in "${playbooks[@]}"; do
-  if grep 'databases/vault.yml' "$playbook" >/dev/null; then
-    echo "YAML ONLY (needs Vault): $playbook"
-    python3 -c 'import sys, yaml; yaml.safe_load(open(sys.argv[1]))' "$playbook" ||
-      failed+=("$playbook")
-  elif ansible-playbook --syntax-check -i localhost, "$playbook"; then
+  if ansible-playbook --syntax-check -i localhost, "$playbook"; then
     echo "OK: $playbook"
   else
     failed+=("$playbook")
   fi
-done
-
-for file in ansible/tasks/*.yml ansible/group_vars/*/replication.yml; do
-  python3 -c 'import sys, yaml; yaml.safe_load(open(sys.argv[1]))' "$file" ||
-    failed+=("$file")
 done
 
 if [[ ${#failed[@]} -gt 0 ]]; then

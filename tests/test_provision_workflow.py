@@ -59,7 +59,7 @@ def test_only_the_steps_that_need_the_tunnel_token_receive_it():
 def test_services_are_installed_in_dependency_order():
     runs = [step.get("run", "") for step in JOBS["configure"]["steps"]]
     playbooks = [run.split("/")[-1].removesuffix(".yml") for run in runs if run.startswith("ansible-playbook")]
-    assert playbooks == ["platform", "app", "monitoring", "tunnel"]
+    assert playbooks == ["app", "monitoring", "tunnel"]
 
 
 def test_capacity_is_recorded_only_after_verification():

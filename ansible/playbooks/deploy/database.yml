@@ -1,0 +1,27 @@
+---
+- name: Install the etcd quorum
+  hosts: databases:monitoring
+  become: true
+  gather_facts: false
+  any_errors_fatal: true
+  tags: [etcd]
+  roles:
+    - etcd
+
+- name: Run PostgreSQL under Patroni, first machine first
+  hosts: databases
+  become: true
+  gather_facts: false
+  serial: 1
+  tags: [patroni]
+  roles:
+    - patroni
+
+- name: Route database clients to the primary
+  hosts: loadbalancers
+  become: true
+  gather_facts: false
+  serial: 1
+  tags: [proxy]
+  roles:
+    - database_proxy

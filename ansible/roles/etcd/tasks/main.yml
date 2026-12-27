@@ -1,0 +1,77 @@
+- name: Install etcd without starting the Debian service
+  ansible.builtin.apt:
+    name: [etcd-server, etcd-client]
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+    policy_rc_d: 101
+    lock_timeout: 180
+
+- name: Keep the Debian etcd service disabled
+  ansible.builtin.systemd_service:
+    name: etcd
+    state: stopped
+    enabled: false
+
+- name: Create the configuration directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: etcd
+    mode: '0750'
+  loop:
+    - /etc/meowcloud
+    - /etc/meowcloud/tls
+
+- name: Install the certificates of this member
+  ansible.builtin.copy:
+    src: "{{ etcd_pki_directory }}/{{ item.source }}"
+    dest: "/etc/meowcloud/tls/{{ item.target }}"
+    owner: etcd
+    group: etcd
+    mode: '0600'
+  loop:
+    - {source: ca.pem, target: ca.pem}
+    - {source: "{{ inventory_hostname }}.pem", target: etcd-server.pem}
+    - {source: "{{ inventory_hostname }}.key", target: etcd-server-key.pem}
+  no_log: true
+  notify: Restart etcd one member at a time
+
+- name: Create the data directory
+  ansible.builtin.file:
+    path: /var/lib/meowcloud-etcd
+    state: directory
+    owner: etcd
+    group: etcd
+    mode: '0700'
+
+- name: Install the etcd configuration
+  ansible.builtin.template:
+    src: etcd.yml.j2
+    dest: /etc/meowcloud/etcd.yml
+    owner: root
+    group: etcd
+    mode: '0640'
+  notify: Restart etcd one member at a time
+
+- name: Install the etcd service
+  ansible.builtin.template:
+    src: meowcloud-etcd.service.j2
+    dest: /etc/systemd/system/meowcloud-etcd.service
+    mode: '0644'
+  notify: Restart etcd one member at a time
+
+- name: Enable and start etcd
+  ansible.builtin.systemd_service:
+    name: meowcloud-etcd
+    state: started
+    enabled: true
+    daemon_reload: true
+  register: etcd_service
+
+- name: Wait until every member has joined
+  ansible.builtin.include_tasks: health.yml
+
+- name: Apply configuration changes now
+  ansible.builtin.meta: flush_handlers

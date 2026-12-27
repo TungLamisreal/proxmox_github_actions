@@ -8,6 +8,7 @@ from meowcloud.config import address, load_cluster
 
 ROLE = Path(__file__).resolve().parents[1] / "ansible/roles/observer"
 CLUSTER = load_cluster()
+ETCD_HEALTH = {"name": "etcd", "tasks_from": "health"}
 MACHINES = {"tunnels": ("tunnel", 3), "loadbalancers": ("loadbalancer", 2), "databases": ("database", 2)}
 
 
@@ -74,9 +75,9 @@ def test_configuration_is_validated_before_it_replaces_the_running_one():
 
 def test_etcd_is_checked_before_and_after_grafana_even_when_grafana_fails():
     tasks = load("tasks/main.yml")
-    before = next(index for index, task in enumerate(tasks) if task.get("ansible.builtin.include_tasks") == "etcd_health.yml")
+    before = next(index for index, task in enumerate(tasks) if task.get("ansible.builtin.include_role") == ETCD_HEALTH)
     grafana = next(index for index, task in enumerate(tasks) if "block" in task)
     after = tasks[grafana]["always"][0]
     assert before < grafana
-    assert after["ansible.builtin.include_tasks"] == "etcd_health.yml"
+    assert after["ansible.builtin.include_role"] == ETCD_HEALTH
     assert tasks[before]["when"] == after["when"] == "observer_etcd_member.stat.exists"

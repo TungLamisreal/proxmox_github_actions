@@ -1,0 +1,35 @@
+---
+- name: Collect database logs and states without changing anything
+  hosts: databases:monitoring:loadbalancers
+  become: true
+  gather_facts: false
+  ignore_unreachable: true
+  vars:
+    diagnose_etcd:
+      - systemctl status meowcloud-etcd --no-pager --lines=0
+      - journalctl -u meowcloud-etcd --no-pager -n 40
+    diagnose_commands:
+      monitoring: "{{ diagnose_etcd }}"
+      databases: "{{ diagnose_etcd + diagnose_patroni }}"
+      loadbalancers:
+        - systemctl status haproxy --no-pager --lines=0
+        - journalctl -u haproxy --no-pager -n 40
+    diagnose_patroni:
+      - docker ps --all --filter name=meow-patroni
+      - docker exec meow-patroni patronictl -c /etc/meowcloud/patroni.yml list
+      - docker logs --tail 80 meow-patroni
+    diagnose_secret: "(?i)(password|passwd|secret|token)([\"']?\\s*[:=]?\\s*)\\S+"
+  tasks:
+    - name: Read states and logs
+      ansible.builtin.command: "{{ item }}"
+      loop: "{{ diagnose_commands[group_names[0]] }}"
+      register: diagnose_output
+      changed_when: false
+      failed_when: false
+
+    - name: Show them without secrets
+      ansible.builtin.debug:
+        msg: "{{ (item.stdout_lines | default([]) + item.stderr_lines | default([])) | map('regex_replace', diagnose_secret, '[REDACTED]') | list }}"
+      loop: "{{ diagnose_output.results | default([]) }}"
+      loop_control:
+        label: "{{ item.item }}"

@@ -1,0 +1,43 @@
+- name: Look for the Patroni image
+  ansible.builtin.command:
+    argv: [docker, image, inspect, "{{ patroni_image }}"]
+  register: patroni_local_image
+  failed_when: patroni_local_image.rc not in [0, 1]
+  changed_when: false
+
+- name: Build the image on the runner and send it to this machine
+  when: patroni_local_image.rc == 1
+  block:
+    - name: Build the image
+      ansible.builtin.command:
+        argv: [docker, build, --tag, "{{ patroni_image }}", "{{ patroni_image_source }}"]
+      delegate_to: localhost
+      become: false
+
+    - name: Save the image
+      ansible.builtin.command:
+        argv: [docker, save, --output, "{{ patroni_image_archive }}", "{{ patroni_image }}"]
+      delegate_to: localhost
+      become: false
+
+    - name: Send the image
+      ansible.builtin.copy:
+        src: "{{ patroni_image_archive }}"
+        dest: "{{ patroni_image_archive }}"
+        mode: '0600'
+
+    - name: Load the image
+      ansible.builtin.command:
+        argv: [docker, load, --input, "{{ patroni_image_archive }}"]
+  always:
+    - name: Remove the archive from the runner
+      ansible.builtin.file:
+        path: "{{ patroni_image_archive }}"
+        state: absent
+      delegate_to: localhost
+      become: false
+
+    - name: Remove the archive from this machine
+      ansible.builtin.file:
+        path: "{{ patroni_image_archive }}"
+        state: absent

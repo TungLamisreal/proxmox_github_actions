@@ -13,10 +13,7 @@ def render(cluster, backend_count, frontend_count):
         ],
         "backends": _hosts(cluster, "backend", "backend", backend_count),
         "frontends": _hosts(cluster, "frontend", "frontend", frontend_count),
-        "databases": [
-            host + (" db_role=standby" if index else " db_role=primary")
-            for index, host in enumerate(_hosts(cluster, "database", "db", count["database"]))
-        ],
+        "databases": _hosts(cluster, "database", "db", count["database"]),
         "all:vars": [
             "ansible_user=root",
             f"ansible_ssh_private_key_file={cluster['ssh']['guest_key']}",

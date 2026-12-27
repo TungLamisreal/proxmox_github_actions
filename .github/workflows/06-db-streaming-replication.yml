@@ -1,443 +1,131 @@
-name: "06 - Database HA (Replication, etcd, Patroni, Writer VIP)"
+name: "06 - Deploy database cluster"
+
 on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "After 01 run bootstrap-ha once; use health/diagnose on adopted cluster"
-        type: choice
-        options: [bootstrap-ha, health, diagnose, adopt-vip, gateway-repair, resume]
-        default: health
+        description: "deploy: install or repeat; health: check; diagnose: read logs"
         required: true
-      confirmation:
-        description: "bootstrap: BOOTSTRAP_MEOWCLOUD_DB_HA; adopt: ACTIVATE_DB_WRITER_VIP; repair: ENABLE_ETCD_HTTP_GATEWAY; resume: RESUME_PATRONI_LAB"
-        type: string
-        default: ""
-        required: false
-permissions:
-  contents: read
+        default: health
+        type: choice
+        options: [deploy, health, diagnose]
+
 concurrency:
   group: meowcloud-iac-state
   cancel-in-progress: false
 
-# Only bootstrap-ha modifies standalone PostgreSQL PGDATA ownership.
-# All other modes are either read-only or explicitly acknowledged maintenance.
+permissions:
+  contents: read
+
+env:
+  CAPACITY: /opt/meowcloud-iac/state/autoscale.tfvars.json
+  DATABASE_PKI_DIRECTORY: /home/github-runner/.local/state/meowcloud/db-ha-etcd-pki
+
 jobs:
   preflight:
-    name: "01 • One-time standalone PostgreSQL replication preflight"
-    if: ${{ inputs.mode == 'bootstrap-ha' }}
+    name: "Check prerequisites"
+    if: inputs.mode == 'deploy'
     runs-on: self-hosted
-    timeout-minutes: 12
-    outputs:
-      bootstrap_required: ${{ steps.detect.outputs.bootstrap_required }}
-      backup_reference: ${{ steps.detect.outputs.backup_reference }}
-    env:
-      HOME: /home/github-runner
-      ANSIBLE_CONFIG: ${{ github.workspace }}/ansible/ansible.cfg
-      INVENTORY: /opt/meowcloud-iac/ansible/inventory.ini
-      MODE: ${{ inputs.mode }}
-      CONFIRM: ${{ inputs.confirmation }}
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-      - name: Require approved two-DB topology without existing Patroni owner
-        run: |
-          set -euo pipefail
-          test "$CONFIRM" = "BOOTSTRAP_MEOWCLOUD_DB_HA"
-          test -s "$INVENTORY"
-          test -s /home/github-runner/.vault_pass
-          test -s /home/github-runner/.ssh/id_ed25519
-          python3 scripts/db07_patroni_preflight.py --inventory "$INVENTORY" --validate-inventory-only
-          /home/github-runner/.venvs/ansible-2.21/bin/ansible-playbook -i "$INVENTORY" ansible/playbooks/24-guard-patroni-reentry.yml
-          /home/github-runner/.venvs/ansible-2.21/bin/ansible-playbook -i "$INVENTORY" ansible/playbooks/10-audit-db-replication.yml
-      - name: Detect whether standalone DB02 physical replica needs initial seed
-        id: detect
-        run: |
-          set -euo pipefail
-          python3 scripts/db06_detect.py --mode "$MODE" --confirmation "$CONFIRM" --inventory "$INVENTORY" --output "$GITHUB_OUTPUT" --backup-reference "lab-db06-$GITHUB_RUN_ID"
+      - env:
+          POSTGRES_REPLICATION_PASSWORD: ${{ secrets.POSTGRES_REPLICATION_PASSWORD }}
+        run: python3 scripts/database_preflight.py
 
-  backup:
-    name: "02 • Preserve existing standalone DB01 SQL"
-    needs: preflight
-    if: ${{ needs.preflight.outputs.bootstrap_required == 'true' }}
-    runs-on: self-hosted
-    timeout-minutes: 20
-    env:
-      HOME: /home/github-runner
-      ANSIBLE_CONFIG: ${{ github.workspace }}/ansible/ansible.cfg
-      INVENTORY: /opt/meowcloud-iac/ansible/inventory.ini
-      BACKUP_REF: ${{ needs.preflight.outputs.backup_reference }}
-    steps:
-      - uses: actions/checkout@v4
-      - run: |
-          set -euo pipefail
-          /home/github-runner/.venvs/ansible-2.21/bin/ansible-playbook -i "$INVENTORY" ansible/playbooks/09-backup-db-before-replication.yml -e pg_allow_backup=true -e "pg_backup_reference=$BACKUP_REF"
-
-  primary:
-    name: "03 • Set up WAL sender on standalone DB01"
-    needs: [preflight, backup]
-    if: ${{ needs.preflight.outputs.bootstrap_required == 'true' && needs.backup.result == 'success' }}
-    runs-on: self-hosted
-    timeout-minutes: 20
-    env:
-      HOME: /home/github-runner
-      ANSIBLE_CONFIG: ${{ github.workspace }}/ansible/ansible.cfg
-      INVENTORY: /opt/meowcloud-iac/ansible/inventory.ini
-      REPL_SECRET: ${{ secrets.POSTGRES_REPLICATION_PASSWORD }}
-      BACKUP_REF: ${{ needs.preflight.outputs.backup_reference }}
-    steps:
-      - uses: actions/checkout@v4
-      - run: |
-          set -euo pipefail
-          vars="$(mktemp)"
-          chmod 0600 "$vars"
-          trap 'rm -f "$vars"' EXIT
-          python3 scripts/db06_secret_vars.py "$vars"
-          /home/github-runner/.venvs/ansible-2.21/bin/ansible-playbook -i "$INVENTORY" ansible/playbooks/11-configure-db-primary-replication.yml -e "@$vars" -e pg_apply_primary_replication=true -e "pg_backup_reference=$BACKUP_REF"
-
-  standby:
-    name: "04 • Bootstrap DB02 physical streaming replica once"
-    needs: [preflight, primary]
-    if: ${{ needs.preflight.outputs.bootstrap_required == 'true' && needs.primary.result == 'success' }}
-    runs-on: self-hosted
-    timeout-minutes: 40
-    env:
-      HOME: /home/github-runner
-      ANSIBLE_CONFIG: ${{ github.workspace }}/ansible/ansible.cfg
-      INVENTORY: /opt/meowcloud-iac/ansible/inventory.ini
-      REPL_SECRET: ${{ secrets.POSTGRES_REPLICATION_PASSWORD }}
-      BACKUP_REF: ${{ needs.preflight.outputs.backup_reference }}
-    steps:
-      - uses: actions/checkout@v4
-      - run: |
-          set -euo pipefail
-          vars="$(mktemp)"
-          chmod 0600 "$vars"
-          trap 'rm -f "$vars"' EXIT
-          python3 scripts/db06_secret_vars.py "$vars"
-          /home/github-runner/.venvs/ansible-2.21/bin/ansible-playbook -i "$INVENTORY" ansible/playbooks/12-bootstrap-db-standby.yml -e "@$vars" -e pg_bootstrap_standby=true -e "pg_backup_reference=$BACKUP_REF"
-
-  verify:
-    name: "05 • Gate same physical lineage and streaming DB02"
-    needs: [preflight, backup, primary, standby]
-    if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.bootstrap_required == 'false' || needs.standby.result == 'success') }}
+  etcd:
+    name: "Install etcd"
+    needs: [preflight]
     runs-on: self-hosted
     timeout-minutes: 15
-    env:
-      HOME: /home/github-runner
-      ANSIBLE_CONFIG: ${{ github.workspace }}/ansible/ansible.cfg
-      INVENTORY: /opt/meowcloud-iac/ansible/inventory.ini
     steps:
       - uses: actions/checkout@v4
-      - run: |
-          set -euo pipefail
-          /home/github-runner/.venvs/ansible-2.21/bin/ansible-playbook -i "$INVENTORY" ansible/playbooks/10-audit-db-replication.yml -e pg_expect_replication_ready=true
+      - uses: ./.github/actions/ansible-env
+      - run: python3 scripts/render_inventory.py --capacity "$CAPACITY" --output ansible/inventory.ini
+      - run: python3 scripts/database_pki.py --directory "$DATABASE_PKI_DIRECTORY"
+      - working-directory: ansible
+        run: ansible-playbook playbooks/deploy/database.yml --tags etcd
 
-  # Start etcd even when DB02 has already been seeded: upstream seed jobs
-  # may be skipped, but the streaming verification is still mandatory.
-  etcd-bootstrap:
-    name: "06 • Install 3-voter mTLS etcd (DB01, DB02, Observer)"
-    needs: verify
-    if: ${{ !cancelled() && needs.verify.result == 'success' && inputs.mode == 'bootstrap-ha' }}
-    runs-on: self-hosted
-    timeout-minutes: 40
-    env:
-      HOME: /home/github-runner
-      ANSIBLE_CONFIG: ${{ github.workspace }}/ansible/ansible.cfg
-      INVENTORY: /opt/meowcloud-iac/ansible/inventory.ini
-      MEOW_ETCD_PKI: /home/github-runner/.local/state/meowcloud/db-ha-etcd-pki
-    steps:
-      - uses: actions/checkout@v4
-      - name: Require distinct Proxmox failure domains and available dependencies
-        run: |
-          set -euo pipefail
-          python3 scripts/db06_pve_placement.py
-          /home/github-runner/.venvs/ansible-2.21/bin/ansible-playbook -i "$INVENTORY" ansible/playbooks/13-audit-patroni-readiness.yml
-          python3 scripts/db06_etcd_pki.py --directory "$MEOW_ETCD_PKI"
-      - name: Install etcd with protected TLS without touching PGDATA
-        run: |
-          set -euo pipefail
-          /home/github-runner/.venvs/ansible-2.21/bin/ansible-playbook -i "$INVENTORY" ansible/playbooks/15-bootstrap-etcd-quorum.yml -e db_enable_etcd=true
-
-  etcd-verify:
-    name: "07 • Verify 3/3 etcd gRPC and Patroni HTTPS /v3 gateway"
-    needs: etcd-bootstrap
-    if: ${{ !cancelled() && needs.etcd-bootstrap.result == 'success' }}
-    runs-on: self-hosted
-    timeout-minutes: 12
-    env:
-      HOME: /home/github-runner
-      ANSIBLE_CONFIG: ${{ github.workspace }}/ansible/ansible.cfg
-      INVENTORY: /opt/meowcloud-iac/ansible/inventory.ini
-    steps:
-      - uses: actions/checkout@v4
-      - run: |
-          set -euo pipefail
-          /home/github-runner/.venvs/ansible-2.21/bin/ansible-playbook -i "$INVENTORY" ansible/playbooks/16-verify-etcd-quorum.yml
-
-  prepare:
-    name: "08 • Build/stage Patroni PostgreSQL 15 image and private TLS"
-    needs: etcd-verify
-    if: ${{ !cancelled() && inputs.mode == 'bootstrap-ha' && needs.etcd-verify.result == 'success' }}
-    runs-on: self-hosted
-    timeout-minutes: 35
-    env:
-      HOME: /home/github-runner
-      ANSIBLE_CONFIG: ${{ github.workspace }}/ansible/ansible.cfg
-      INVENTORY: /opt/meowcloud-iac/ansible/inventory.ini
-      REPL_SECRET: ${{ secrets.POSTGRES_REPLICATION_PASSWORD }}
-    steps:
-      - uses: actions/checkout@v4
-      - name: Build exact commit image and import on both DB hosts (no PGDATA mount)
-        run: |
-          set -euo pipefail
-          image="meowcloud-patroni:pg15-${GITHUB_SHA:0:12}"
-          docker build --file docker/db-patroni/Dockerfile --tag "$image" .
-          # DB01/DB02 are recreated from golden VMs on 02 -> 01. Their SSH host
-          # keys rotate, while the self-hosted runner's global known_hosts is
-          # persistent. Use an isolated trust-on-first-use file for this job,
-          # without altering the runner's global SSH trust store.
-          transfer_known_hosts="$(mktemp)"
-          chmod 0600 "$transfer_known_hosts"
-          trap 'rm -f "$transfer_known_hosts"' EXIT
-          for ip in 192.168.150.71 192.168.150.72; do
-            docker save "$image" | ssh -T -i /home/github-runner/.ssh/id_ed25519 \
-              -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 \
-              -o StrictHostKeyChecking=accept-new \
-              -o "UserKnownHostsFile=$transfer_known_hosts" \
-              "root@$ip" docker load
-          done
-      - name: Stage Patroni config without restarting legacy PostgreSQL
-        run: |
-          set -euo pipefail
-          vars="$(mktemp)"
-          chmod 0600 "$vars"
-          trap 'rm -f "$vars"' EXIT
-          python3 scripts/db06_secret_vars.py "$vars"
-          /home/github-runner/.venvs/ansible-2.21/bin/ansible-playbook -i "$INVENTORY" ansible/playbooks/18-prepare-patroni-lab.yml -e "@$vars" -e pg_prepare_patroni=true -e "patroni_image=meowcloud-patroni:pg15-${GITHUB_SHA:0:12}"
-
-  takeover:
-    name: "09 • Exclusive PGDATA takeover: DB01 then DB02 (never repeat)"
-    needs: prepare
-    if: ${{ !cancelled() && inputs.mode == 'bootstrap-ha' && needs.prepare.result == 'success' }}
+  patroni:
+    name: "Install PostgreSQL and Patroni"
+    needs: [etcd]
     runs-on: self-hosted
     timeout-minutes: 30
-    env:
-      HOME: /home/github-runner
-      ANSIBLE_CONFIG: ${{ github.workspace }}/ansible/ansible.cfg
-      INVENTORY: /opt/meowcloud-iac/ansible/inventory.ini
     steps:
       - uses: actions/checkout@v4
-      - name: Adopt existing PGDATA; old Docker restart disabled before stopping
-        run: |
-          set -euo pipefail
-          /home/github-runner/.venvs/ansible-2.21/bin/ansible-playbook -i "$INVENTORY" ansible/playbooks/19-takeover-patroni-lab.yml -e pg_takeover_approved=true -e "patroni_image=meowcloud-patroni:pg15-${GITHUB_SHA:0:12}"
-      - name: Diagnose Patroni without rollback on takeover failure
-        if: ${{ failure() }}
-        run: python3 scripts/db07_patroni_diagnose.py
-
-  gate:
-    name: "10 • Read-only existing HA DCS check"
-    if: ${{ inputs.mode == 'health' || inputs.mode == 'adopt-vip' || inputs.mode == 'resume' }}
-    runs-on: self-hosted
-    timeout-minutes: 12
-    env:
-      HOME: /home/github-runner
-      ANSIBLE_CONFIG: ${{ github.workspace }}/ansible/ansible.cfg
-      INVENTORY: /opt/meowcloud-iac/ansible/inventory.ini
-      MODE: ${{ inputs.mode }}
-      CONFIRM: ${{ inputs.confirmation }}
-    steps:
-      - uses: actions/checkout@v4
-      - run: |
-          set -euo pipefail
-          case "$MODE" in
-            health) test -z "$CONFIRM" ;;
-            adopt-vip) test "$CONFIRM" = "ACTIVATE_DB_WRITER_VIP" ;;
-            resume) test "$CONFIRM" = "RESUME_PATRONI_LAB" ;;
-            *) exit 1 ;;
-          esac
-          test -s "$INVENTORY"
-          /home/github-runner/.venvs/ansible-2.21/bin/ansible-playbook -i "$INVENTORY" ansible/playbooks/16-verify-etcd-quorum.yml
-
-  health:
-    name: "11 • Patroni SQL/REST roles, one writer and streaming replica"
-    needs: [takeover, gate]
-    if: ${{ !cancelled() && ((inputs.mode == 'bootstrap-ha' && needs.takeover.result == 'success') || ((inputs.mode == 'health' || inputs.mode == 'adopt-vip') && needs.gate.result == 'success')) }}
-    runs-on: self-hosted
-    timeout-minutes: 12
-    env:
-      HOME: /home/github-runner
-      ANSIBLE_CONFIG: ${{ github.workspace }}/ansible/ansible.cfg
-      INVENTORY: /opt/meowcloud-iac/ansible/inventory.ini
-    steps:
-      - uses: actions/checkout@v4
-      - run: |
-          set -euo pipefail
-          /home/github-runner/.venvs/ansible-2.21/bin/ansible-playbook -i "$INVENTORY" ansible/playbooks/20-verify-patroni-lab.yml
-
-  hba:
-    name: "12 • Read-only physical replication loopback HBA verification"
-    needs: health
-    if: ${{ !cancelled() && needs.health.result == 'success' }}
-    runs-on: self-hosted
-    timeout-minutes: 10
-    env:
-      HOME: /home/github-runner
-      ANSIBLE_CONFIG: ${{ github.workspace }}/ansible/ansible.cfg
-      INVENTORY: /opt/meowcloud-iac/ansible/inventory.ini
-    steps:
-      - uses: actions/checkout@v4
-      - run: |
-          set -euo pipefail
-          /home/github-runner/.venvs/ansible-2.21/bin/ansible-playbook -i "$INVENTORY" ansible/playbooks/25-verify-patroni-local-hba.yml
+      - uses: ./.github/actions/ansible-env
+      - run: python3 scripts/render_inventory.py --capacity "$CAPACITY" --output ansible/inventory.ini
+      - working-directory: ansible
+        env:
+          POSTGRES_REPLICATION_PASSWORD: ${{ secrets.POSTGRES_REPLICATION_PASSWORD }}
+        run: ansible-playbook playbooks/deploy/database.yml --tags patroni
 
   proxy:
-    name: "13 • Install HAProxy PostgreSQL writer port 5432 on both LBs"
-    needs: [takeover, hba]
-    if: ${{ !cancelled() && inputs.mode == 'bootstrap-ha' && needs.takeover.result == 'success' && needs.hba.result == 'success' }}
+    name: "Install HAProxy"
+    needs: [patroni]
     runs-on: self-hosted
-    timeout-minutes: 25
-    env:
-      HOME: /home/github-runner
-      ANSIBLE_CONFIG: ${{ github.workspace }}/ansible/ansible.cfg
-      INVENTORY: /opt/meowcloud-iac/ansible/inventory.ini
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - run: |
-          set -euo pipefail
-          /home/github-runner/.venvs/ansible-2.21/bin/ansible-playbook -i "$INVENTORY" ansible/playbooks/21-configure-db-writer-proxy.yml -e pg_enable_writer_proxy=true
+      - uses: ./.github/actions/ansible-env
+      - run: python3 scripts/render_inventory.py --capacity "$CAPACITY" --output ansible/inventory.ini
+      - working-directory: ansible
+        run: ansible-playbook playbooks/deploy/database.yml --tags proxy
 
-  writer-smoke:
-    name: "14 • Prove writer VIP port 5432 from Backend01"
-    needs: [health, hba, proxy]
-    if: ${{ !cancelled() && needs.hba.result == 'success' && ((inputs.mode == 'bootstrap-ha' && needs.proxy.result == 'success') || inputs.mode == 'health' || inputs.mode == 'adopt-vip') }}
+  application-database:
+    name: "Create the application database"
+    needs: [proxy]
     runs-on: self-hosted
-    timeout-minutes: 8
-    env:
-      HOME: /home/github-runner
-      ANSIBLE_CONFIG: ${{ github.workspace }}/ansible/ansible.cfg
-      INVENTORY: /opt/meowcloud-iac/ansible/inventory.ini
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-      - run: |
-          set -euo pipefail
-          /home/github-runner/.venvs/ansible-2.21/bin/ansible -i "$INVENTORY" backend-01 -m ansible.builtin.wait_for -a "host=192.168.150.100 port=5432 timeout=12"
+      - run: python3 scripts/app_database.py create
 
-  activate-vip:
-    name: "15 • Atomically switch CRUD state to VIP and reconcile Backend env"
-    needs: [writer-smoke, preflight, gate]
-    if: ${{ !cancelled() && needs.writer-smoke.result == 'success' && ((inputs.mode == 'bootstrap-ha' && needs.preflight.result == 'success') || (inputs.mode == 'adopt-vip' && needs.gate.result == 'success')) }}
+  verify:
+    name: "Verify the database cluster"
+    needs: [application-database]
+    if: ${{ !cancelled() && (inputs.mode == 'health' || needs.application-database.result == 'success') }}
     runs-on: self-hosted
-    timeout-minutes: 25
-    env:
-      HOME: /home/github-runner
-      ANSIBLE_CONFIG: ${{ github.workspace }}/ansible/ansible.cfg
-      INVENTORY: /opt/meowcloud-iac/ansible/inventory.ini
-      GHCR_USERNAME: ${{ github.actor }}
-      GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - name: Commit source-of-truth only after healthy Patroni and VIP
-        run: |
-          set -euo pipefail
-          python3 scripts/db_ha_vip.py --activate --confirm ACTIVATE_DB_WRITER_VIP
-          python3 scripts/db_ha_vip.py --check
-      - name: Rolling reconcile Backend containers to DB_HOST .100
-        run: |
-          set -euo pipefail
-          export PATH="/home/github-runner/.venvs/ansible-2.21/bin:$PATH"
-          /home/github-runner/.venvs/ansible-2.21/bin/ansible-playbook -i "$INVENTORY" ansible/playbooks/03-setup-backend.yml -e rolling_batch_size=1
-
-  final-smoke:
-    name: "16 • Check every Backend VIP mapping and optional SQL smoke"
-    needs: activate-vip
-    if: ${{ !cancelled() && needs.activate-vip.result == 'success' }}
-    runs-on: self-hosted
-    timeout-minutes: 12
-    env:
-      HOME: /home/github-runner
-      ANSIBLE_CONFIG: ${{ github.workspace }}/ansible/ansible.cfg
-      INVENTORY: /opt/meowcloud-iac/ansible/inventory.ini
-    steps:
-      - uses: actions/checkout@v4
-      - run: |
-          set -euo pipefail
-          python3 scripts/db_ha_vip.py --check
-          /home/github-runner/.venvs/ansible-2.21/bin/ansible-playbook -i "$INVENTORY" ansible/playbooks/26-verify-backend-db-writer.yml
+      - uses: ./.github/actions/ansible-env
+      - run: python3 scripts/render_inventory.py --capacity "$CAPACITY" --output ansible/inventory.ini
+      - run: python3 scripts/app_database.py check
+      - working-directory: ansible
+        run: ansible-playbook playbooks/checks/database.yml
 
   diagnose:
-    name: "00 • Manual read-only Patroni failure diagnostics (no etcd prerequisite)"
-    if: ${{ inputs.mode == 'diagnose' }}
+    name: "Collect logs"
+    needs: [preflight, etcd, patroni, proxy, application-database, verify]
+    if: ${{ always() && (inputs.mode == 'diagnose' || contains(needs.*.result, 'failure')) }}
     runs-on: self-hosted
-    timeout-minutes: 8
-    env:
-      HOME: /home/github-runner
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - run: |
-          set -euo pipefail
-          python3 scripts/db07_patroni_diagnose.py
+      - uses: ./.github/actions/ansible-env
+      - run: python3 scripts/render_inventory.py --capacity "$CAPACITY" --output ansible/inventory.ini
+      - working-directory: ansible
+        run: ansible-playbook playbooks/checks/database_diagnose.yml
 
-  gateway-repair:
-    name: "R1 • Explicit rolling etcd HTTP /v3 gateway repair"
-    if: ${{ inputs.mode == 'gateway-repair' }}
-    runs-on: self-hosted
-    timeout-minutes: 25
+  summary:
+    name: "Summary"
+    if: always()
+    needs: [preflight, etcd, patroni, proxy, application-database, verify, diagnose]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
     env:
-      HOME: /home/github-runner
-      ANSIBLE_CONFIG: ${{ github.workspace }}/ansible/ansible.cfg
-      INVENTORY: /opt/meowcloud-iac/ansible/inventory.ini
-      CONFIRM: ${{ inputs.confirmation }}
+      RESULTS: ${{ toJSON(needs) }}
     steps:
       - uses: actions/checkout@v4
-      - run: |
-          set -euo pipefail
-          test "$CONFIRM" = "ENABLE_ETCD_HTTP_GATEWAY"
-          /home/github-runner/.venvs/ansible-2.21/bin/ansible-playbook -i "$INVENTORY" ansible/playbooks/22-enable-etcd-gateway.yml -e db07_gateway_repair_approved=true
-          /home/github-runner/.venvs/ansible-2.21/bin/ansible-playbook -i "$INVENTORY" ansible/playbooks/16-verify-etcd-quorum.yml
-
-  resume:
-    name: "R2 • Explicit one-time interrupted takeover continuation"
-    needs: gate
-    if: ${{ inputs.mode == 'resume' && needs.gate.result == 'success' }}
-    runs-on: self-hosted
-    timeout-minutes: 20
-    env:
-      HOME: /home/github-runner
-      ANSIBLE_CONFIG: ${{ github.workspace }}/ansible/ansible.cfg
-      INVENTORY: /opt/meowcloud-iac/ansible/inventory.ini
-    steps:
-      - uses: actions/checkout@v4
-      - run: |
-          set -euo pipefail
-          /home/github-runner/.venvs/ansible-2.21/bin/ansible-playbook -i "$INVENTORY" ansible/playbooks/23-resume-patroni-lab.yml -e pg_resume_takeover_approved=true
-          /home/github-runner/.venvs/ansible-2.21/bin/ansible-playbook -i "$INVENTORY" ansible/playbooks/20-verify-patroni-lab.yml
-
-  completion-gate:
-    name: "17 • Require every applicable DB HA stage to succeed (no green-on-skip)"
-    # The 02/03/04 seed jobs are intentionally SKIPPED when an existing
-    # healthy physical replica is adopted. In GitHub Actions, implicit
-    # success() can propagate those skips to later jobs even though 'verify'
-    # explicitly succeeded. This terminal gate refuses a false-green run.
-    needs: [preflight, backup, primary, standby, verify, etcd-bootstrap, etcd-verify, prepare, takeover, gate, health, hba, proxy, writer-smoke, activate-vip, final-smoke, diagnose, gateway-repair, resume]
-    if: ${{ always() }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 3
-    env:
-      MODE: ${{ inputs.mode }}
-      NEEDS_JSON: ${{ toJSON(needs) }}
-    steps:
-      - uses: actions/checkout@v4
-      - name: Enforce mode-specific workflow results and seed-adoption safety
-        run: python3 scripts/db06_workflow_gate.py
-
-  failure-diagnostic:
-    name: "99 • Read-only failure capture; never resets etcd or Patroni"
-    needs: [preflight, backup, primary, standby, verify, etcd-bootstrap, etcd-verify, prepare, takeover, gate, health, hba, proxy, writer-smoke, activate-vip, final-smoke, gateway-repair, resume, completion-gate]
-    if: ${{ always() && inputs.mode != 'diagnose' && contains(needs.*.result, 'failure') }}
-    runs-on: self-hosted
-    timeout-minutes: 8
-    env:
-      HOME: /home/github-runner
-    steps:
-      - uses: actions/checkout@v4
-      - run: python3 scripts/db07_patroni_diagnose.py
+      - name: Require every deployment job to succeed
+        if: inputs.mode == 'deploy'
+        run: >-
+          python3 scripts/workflow_summary.py --results "$RESULTS"
+          --required preflight etcd patroni proxy application-database verify
+      - name: Require the health check to succeed
+        if: inputs.mode == 'health'
+        run: python3 scripts/workflow_summary.py --results "$RESULTS" --required verify
+      - name: Require the logs to be collected
+        if: inputs.mode == 'diagnose'
+        run: python3 scripts/workflow_summary.py --results "$RESULTS" --required diagnose

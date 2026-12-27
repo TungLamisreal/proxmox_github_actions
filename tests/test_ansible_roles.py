@@ -56,20 +56,6 @@ def test_keepalived_uses_the_priority_from_the_inventory():
     assert load_cluster()["network"]["vip"] + "/24" in master
 
 
-def test_database_role_checks_patroni_ownership_before_any_change():
-    tasks = load(ROLES / "database/tasks/main.yml")
-    assert tasks[0]["ansible.builtin.stat"]["path"] == "/opt/meowcloud-patroni/takeover.lock"
-    assert tasks[1]["ansible.builtin.assert"]["that"] == [f"not {tasks[0]['register']}.stat.exists"]
-    assert "when" not in tasks[1] and "ignore_errors" not in tasks[1]
-
-
-def test_database_role_finishes_with_a_real_query():
-    task = load(ROLES / "database/tasks/main.yml")[-1]
-    assert task["ansible.builtin.command"]["argv"][-1] == "SELECT 1;"
-    assert task["retries"] == 45
-    assert len(task["until"]) == 2
-
-
 @pytest.mark.parametrize("initialized", [True, False])
 def test_backend_container_receives_database_settings_only_after_bootstrap(initialized):
     tasks = load(ROLES / "backend/tasks/main.yml")
@@ -121,11 +107,12 @@ def test_role_variables_start_with_the_role_name():
 
 
 def test_deploy_playbooks_apply_roles_in_dependency_order():
-    order = [(play["hosts"], play["roles"]) for name in ("platform", "app", "monitoring", "tunnel")
+    order = [(play["hosts"], play["roles"]) for name in ("app", "monitoring", "tunnel", "database")
              for play in load(ANSIBLE / f"playbooks/deploy/{name}.yml")]
-    assert order == [("databases", ["database"]), ("backends", ["backend"]),
+    assert order == [("backends", ["backend"]),
                      ("frontends", ["frontend"]), ("loadbalancers", ["loadbalancer"]),
-                     ("backends:frontends", ["lxc_exporter"]), ("monitoring", ["observer"]), ("tunnels", ["tunnel"])]
+                     ("backends:frontends", ["lxc_exporter"]), ("monitoring", ["observer"]), ("tunnels", ["tunnel"]),
+                     ("databases:monitoring", ["etcd"]), ("databases", ["patroni"]), ("loadbalancers", ["database_proxy"])]
 
 
 def test_every_inventory_group_has_an_isolation_role():
