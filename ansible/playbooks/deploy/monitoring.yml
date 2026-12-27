@@ -3,6 +3,7 @@
   hosts: backends:frontends
   become: true
   gather_facts: false
+  tags: [prometheus]
   roles:
     - lxc_exporter
 

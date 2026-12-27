@@ -1,0 +1,42 @@
+- name: Install the alert rules
+  ansible.builtin.template:
+    src: alert.rules.yml.j2
+    dest: /etc/prometheus/alert.rules.yml
+    owner: prometheus
+    group: prometheus
+    mode: '0644'
+    validate: promtool check rules %s
+  notify: Reload Prometheus
+
+- name: Install the Prometheus configuration
+  ansible.builtin.template:
+    src: prometheus.yml.j2
+    dest: /etc/prometheus/prometheus.yml
+    owner: prometheus
+    group: prometheus
+    mode: '0644'
+    validate: promtool check config %s
+  notify: Reload Prometheus
+
+- name: Install the Alertmanager configuration
+  ansible.builtin.template:
+    src: alertmanager.yml.j2
+    dest: /etc/prometheus/alertmanager.yml
+    owner: prometheus
+    group: prometheus
+    mode: '0644'
+    validate: amtool check-config %s
+  notify: Restart Alertmanager
+
+- name: Enable and start the monitoring services
+  ansible.builtin.service:
+    name: "{{ item }}"
+    state: started
+    enabled: true
+  loop:
+    - prometheus
+    - prometheus-alertmanager
+    - prometheus-node-exporter
+
+- name: Apply configuration changes now
+  ansible.builtin.meta: flush_handlers

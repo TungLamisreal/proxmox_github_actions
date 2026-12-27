@@ -76,12 +76,12 @@ def test_alerts_of_both_tiers_are_sent_together():
 
 
 def test_configuration_is_validated_before_it_replaces_the_running_one():
-    templates = [task["ansible.builtin.template"] for task in load("tasks/main.yml") if "ansible.builtin.template" in task]
+    templates = [task["ansible.builtin.template"] for task in load("tasks/prometheus.yml") if "ansible.builtin.template" in task]
     assert [template["validate"].split()[0] for template in templates] == ["promtool", "promtool", "amtool"]
 
 
 def test_etcd_is_checked_before_and_after_grafana_even_when_grafana_fails():
-    tasks = load("tasks/main.yml")
+    tasks = load("tasks/grafana.yml")
     before = next(index for index, task in enumerate(tasks) if task.get("ansible.builtin.include_role") == ETCD_HEALTH)
     grafana = next(index for index, task in enumerate(tasks) if "block" in task)
     after = tasks[grafana]["always"][0]
