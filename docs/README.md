@@ -6,14 +6,14 @@
 
 | Document | Scope |
 | --- | --- |
-| [Unified database HA — workflow 06](11-db-ha-unified-workflow.md) | Current one-time `bootstrap-ha`, safe `health`/`diagnose`, Patroni and writer VIP `192.168.150.100:5432` |
+| [Unified database HA — workflow 06](11-db-ha-unified-workflow.md) | Historical takeover procedure. The current workflow has `deploy`, `health` and `diagnose`; see `docs/refactor/PLAN.md`, PR 9. Patroni and writer VIP `192.168.150.100:5432` |
 | [Application CI/CD — workflow 05](05-app-cicd.md) | Current GHCR build, explicit deploy gates, Alembic migration and rolling releases |
 | [CRUD v2 inventory demo](05-crud-v2-demo.md) | Implemented low-stock feature and controlled application version demonstration |
 | [Autoscaling Grafana demo](12-grafana-autoscale-demo.md) | Current dashboard and journal-panel notes; verify runtime state before recording |
 | [Security monitoring](15-security-monitoring-runbook.md) | Loki/Alloy, PVE firewall logs and optional workflow 01 post-provision job |
 | [Clean rebuild / two-push demo rehearsal](01-to-05-clean-rebuild-demo.md) | Historical rehearsal plan, with current workflow order stated at the top; workflow 02 is destructive |
 
-Workflow sequence for a **fresh, deliberately rebuilt** lab: optional `00` Golden Images → `01` provisioning → one-time `06 bootstrap-ha` → `05` application deployment → `03/04` autoscaling. Use `06 health` on an existing adopted cluster; do not rerun `bootstrap-ha`. Workflow `02` destroys lab workloads and requires proven backups and a separate deliberate decision.
+Workflow sequence for a **fresh, deliberately rebuilt** lab: optional `00` Golden Images → `01` provisioning → `06 deploy` → `05` application deployment → `03/04` autoscaling. Use `06 health` to check an existing cluster; `06 deploy` can be repeated. Workflow `02` destroys lab workloads and requires proven backups and a separate deliberate decision.
 
 ## Historical development and incident records — retained
 

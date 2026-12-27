@@ -1,5 +1,7 @@
 # MeowCloud Unified Database HA — Workflow 06
 
+> **HISTORICAL:** this document describes the former takeover workflow. Workflow 06 now builds the cluster on empty disks with the modes `deploy`, `health` and `diagnose`. Only the firewall prerequisites below still apply.
+
 **Current source of truth:** `.github/workflows/06-db-streaming-replication.yml`.
 The former `07-db-patroni-lab.yml` has been **removed**. All PostgreSQL
 replication, etcd quorum, Patroni takeover, writer HAProxy, health and manual

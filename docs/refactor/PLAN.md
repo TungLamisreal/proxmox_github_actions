@@ -77,8 +77,8 @@
 | | 5 | Action `terraform-apply` và gate | Xong (PR 56) |
 | | 6 | **Workflow 01, lõi** | Xong (PR 57) |
 | | 7 | **Workflow 02** → lab L1 | Xong (PR 58) |
-| | 8 | Workflow 01, phần phụ | Code xong, chờ chạy thật |
-| Database | 9 | **Workflow 06** → lab L2 | Chưa làm |
+| | 8 | Workflow 01, phần phụ | Xong (PR 61) |
+| Database | 9 | **Workflow 06** → lab L2 | Code xong, chờ CI và chạy thật |
 | Ứng dụng | 10 | **Workflow 05** → lab L3 | Chưa làm |
 | Autoscale | 11 | **Workflow 03** | Chưa làm |
 | | 12 | **Workflow 04** → lab L4 | Chưa làm |
@@ -414,14 +414,58 @@ verify:    VIP → định danh, dịch vụ từng máy → ghi capacity
 | 21 test của `pve_cluster_policy` | `test_ha_policy`: Proxmox giả, gồm chạy lại, dở dang, rule lạ, node chết, thay đổi không được lưu |
 | Template kế tiếp được dùng khi node đầu offline | Thiếu node thì dừng; template kế tiếp được dùng khi template đầu hỏng |
 
-**Chưa kiểm chứng:** hai role mới, HA và security monitoring chưa chạy trên máy thật.
+**Kết quả trên máy thật:** 01 chạy lần đầu khoảng 17 phút (run 52018788170), lần hai 5 phút 31 giây (run 52021291253) và không khởi động lại dịch vụ hay container nào. Domain công khai và VIP trả 200, 3 tunnel đều nối, mọi target Prometheus đều up, HA có 5 dịch vụ `ignored`.
+
+**Chưa kiểm chứng:** 02 gỡ đăng ký HA mới; log của node Proxmox vào Loki (chưa có gói tin nào bị ghi log).
 **Test chập chờn cần xử lý:** bước kiểm tra dashboard bằng browser trong `grafana-ci` lúc đỏ lúc xanh. Run 43712605063 (tháng 11) và 51962090446 đỏ; run 51961763357 xanh dù code dashboard không đổi. Log của lần đỏ báo `frontend-05 outside 820px viewport`. Nghi vấn, chưa đo: Grafana xếp chồng các bảng khi vùng nội dung hẹp hơn 768px, và cửa sổ 820px trừ thanh bên thì sát ngưỡng đó. Bước tiếp: in chiều rộng thật và vị trí hai bảng, chụp màn hình khi lỗi, rồi mới sửa.
 
-### PR 9: Workflow 06
+### PR 9: Workflow 06, dựng cụm database
 
-**Lý do:** 05, 03 và 04 đều đòi DB HA.
-**Phạm vi:** giữ đồ thị job và logic Patroni/etcd. Chỉ đổi: dùng `ansible-env`, tự sinh inventory, chuyển playbook vào `database/` và `checks/` với tên mô tả thay cho số; `db06_pve_placement.py` dùng key Proxmox.
-**Test:** danh sách task trước và sau khi chuyển giống nhau; test takeover và preflight hiện có vẫn pass với đường dẫn mới.
+**Lý do:** 05, 03 và 04 đều cần cụm DB. Bản cũ có 21 job vì phải biến hai PostgreSQL độc lập đang có dữ liệu thành cụm Patroni. Bản mới để Patroni tự tạo dữ liệu từ đầu, nên không còn các bước chuyển đổi đó.
+
+```
+01:  tạo máy, web, giám sát            máy DB có sẵn nhưng ổ dữ liệu trống
+06:  preflight → etcd → patroni → proxy → application-database → verify → summary
+                    db-01 trước: tạo DB        └─ job nào lỗi ─→ diagnose (chỉ đọc)
+                    db-02 sau: chép từ db-01
+```
+
+| Chế độ | Làm gì |
+|---|---|
+| `deploy` | Dựng cụm; chạy lại được |
+| `health` (mặc định) | Chỉ kiểm tra |
+| `diagnose` | Chỉ đọc trạng thái và log, có che mật khẩu |
+
+| Thay đổi | Đổi hành vi |
+|---|---|
+| Role `etcd`, `patroni`, `database_proxy`, một playbook `deploy/database.yml` | Địa chỉ lấy từ inventory; không còn takeover, seeding, resume, gateway-repair, adopt-vip |
+| `patroni/tasks/storage.yml` | Ổ có PostgreSQL mà không do Patroni bản mới tạo thì dừng, không ghi đè |
+| `app_database.py` thay `bootstrap_meowcrud.py` và `db_ha_vip.py` | Tìm primary hiện tại thay vì luôn dùng db-01 |
+| `checks/database.yml` thay playbook `16`, `20`, `26`; 03 và 04 dùng chung | Hỏi PostgreSQL thật qua VIP. HAProxy vẫn nhận kết nối TCP khi không có DB nào sống, nên chỉ thử cổng là chưa đủ |
+| 01 | Bỏ cài PostgreSQL và tạo DB cho app; chạy lại được sau 06 |
+
+**Mất đi:** không chuyển được một PostgreSQL độc lập có sẵn thành cụm. Cụm do `06` cũ hoặc `01` cũ tạo cũng bị từ chối: chạy 02 → 01 → 06.
+
+**Xóa, kèm bằng chứng:** `git grep` ngoài `docs/` cho thấy playbook `05`, `09-backup`, `10`–`26`, `ansible/tasks`, `ansible/templates`, `scripts/db06_*`, `scripts/db07_*` chỉ còn được test cũ hoặc chính nhóm đó gọi. Nhãn `db_role` trong inventory không nơi nào đọc.
+
+| Assertion cũ | Test mới |
+|---|---|
+| Chuỗi takeover, guard reentry, "không đụng PGDATA" | `test_database_roles`: tính thật điều kiện dừng với bốn trường hợp ổ đĩa; chỉ format ổ trống |
+| Template Patroni, HBA, etcd | `test_database_roles`: đọc cấu hình đã sinh ra |
+| Health không giả định db-01 là primary | `test_database_roles`: 1 primary, 2 primary, 0 primary, replica chưa streaming |
+| Che secret trong log chẩn đoán, chỉ đọc | `test_database_roles`; mẫu mới che thêm câu `ALTER ROLE ... PASSWORD` |
+| PKI không xoay vòng, CA dở dang thì dừng | `test_database_pki` |
+| Ba thành viên etcd nằm ở ba node | `test_database_preflight` |
+| Bootstrap SQL, giữ mật khẩu, file cấu hình sai | `test_app_database`: PostgreSQL giả, gồm chạy dở rồi chạy lại |
+| Cổng tổng kết `db06_workflow_gate` | `test_database_workflow` và `workflow_summary.py` dùng chung |
+| Seeding, takeover, resume, gateway-repair, adopt-vip | Bỏ cùng chức năng |
+| Image Patroni import được | CI `database-cluster` chạy image đó thật |
+
+**Test cụm thật trong CI (`tests/database_cluster/run.sh`):** 3 etcd, 2 Patroni, HAProxy chạy bằng container, dùng template thật của role. Tắt cứng db-01, đợi db-02 nhận ghi, kiểm tra không mất dòng đã ghi, rồi cho db-01 quay lại làm replica.
+
+**Chưa kiểm chứng:** các task cài đặt của role (apt, systemd, mount ổ, chuyển image) chưa chạy trên máy thật. Test cụm bằng container chỉ chạy được trên CI. Máy Windows đang tắt hypervisor để chạy VMware nên không thử trước được.
+
+**Tiêu chí xong:** từ `rebuild`, 02 → 01 → 06 `deploy` xanh; `deploy` lần hai không tạo lại container; `health` xanh; 01 chạy lại sau 06 vẫn xanh. Thử failover trên máy thật là bước riêng, bạn duyệt trước.
 
 ### PR 10: Workflow 05
 
@@ -497,7 +541,7 @@ Chủ repo bật cụm khi được báo, và tự chạy hoặc duyệt từng 
 | Mốc | Sau | Việc làm | Dừng nếu |
 |---|---|---|---|
 | L1 | PR 7 | Xem phần chuẩn bị bên dưới. Từ `rebuild`: 01 → 01 lần hai → 02 → 01 | Plan có lệnh xóa ngoài dự kiến, hoặc 02 còn sót tài nguyên |
-| L2 | PR 9 | 01 đầy đủ, 06 `bootstrap-ha`, 06 `health` | Không có leader, hoặc replication không chạy |
+| L2 | PR 9 | 02 → 01 → 06 `deploy` → 06 `deploy` lần hai → 06 `health` → 01 lần nữa | Không có leader, hoặc replication không chạy |
 | L3 | PR 10 | 05 deploy, rồi deploy image lỗi để thử rollback | VIP không khỏe sau rollback |
 | L4 | PR 12 | 03 rồi 04. Cố ý gây lỗi healthcheck để thử `compensate` | Pool cũ hoặc VIP không khỏe |
 | L5 | PR 13 | Tạo tải thật, xem hệ thống tự thêm rồi tự bớt máy | Webhook gọi sai tier hoặc gọi lặp |

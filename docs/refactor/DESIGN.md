@@ -22,7 +22,7 @@ Giữ tên file workflow `00`–`06`: GitHub chỉ cho chạy `workflow_dispatch
 - Được xóa và dựng lại lab; dữ liệu DB là dữ liệu demo.
 - Scale-out lỗi sau apply thành công: tự xóa đúng máy vừa tạo, workflow vẫn đỏ.
 - Trần pool 5 backend + 5 frontend.
-- Giữ `validate-historical-v1`, demo v1/v2 và đồ thị job của workflow 06.
+- Giữ `validate-historical-v1`, demo v1/v2. Workflow 06 dựng cụm Patroni từ ổ trống thay vì chuyển đổi PostgreSQL có sẵn.
 - Codebase và `README.md` dùng tiếng Anh; tài liệu nội bộ dùng tiếng Việt.
 
 **Không làm:** thêm tool mới, đổi kiến trúc Patroni/etcd, tự rollback PGDATA hay Terraform.
@@ -122,7 +122,7 @@ Những phụ thuộc vẫn giữ: 06 cần DB do 01 tạo; 05, 03 và 04 cần 
 | `platform.tfstate`, `app.tfstate` | Terraform |
 | `autoscale.tfvars.json` (capacity) | 01 khởi tạo; 03, 04 cập nhật; 02 xóa |
 | `app-release*.json` | 01 bản baseline, 05 |
-| `meowcrud.json` | 01 bootstrap, 06 |
+| `meowcrud.json` | 06 |
 
 **Capacity là số máy đã được xác nhận chạy tốt**, nên 03 chỉ ghi sau khi healthcheck đạt. Nếu lỗi trước đó, file vẫn giữ số cũ và `compensate` chỉ cần đưa hạ tầng về đúng số đó.
 
@@ -154,9 +154,8 @@ ansible/
   roles/                     cách cài: database, backend, frontend, loadbalancer,
                              observer, tunnel, lxc_exporter
   playbooks/
-    deploy/                  platform.yml, app.yml
-    database/                bootstrap-ha, migrate, backup: thao tác có thứ tự
-    checks/                  chỉ đọc: verify, diagnose
+    deploy/                  app.yml, monitoring.yml, tunnel.yml, security.yml, database.yml
+    checks/                  chỉ đọc: identity, service_isolation, database, database_diagnose
     monitoring/              security monitoring, webhook journal
 scripts/
   meowcloud/                 config.py, state.py, inventory.py
@@ -166,7 +165,7 @@ README.md
 ```
 
 - Chia theo tool ở ngoài, theo trách nhiệm ở trong.
-- Chỉ playbook cài đặt thành role, vì 01, 03, 04 và 05 cùng dùng. Playbook Patroni/etcd giữ dạng playbook: chúng chạy một lần và có điểm kiểm tra xen giữa hai DB.
+- Chỉ playbook cài đặt thành role, vì 01, 03, 04 và 05 cùng dùng. etcd, Patroni và HAProxy cũng là role: mỗi thành phần cài ở một nhóm máy riêng và chạy lại được.
 - `app-pool` có hai nơi dùng gần như giống hệt nên đáng tách. Tunnel, LB, observer, DB không tách module.
 - `cluster.json`: Terraform đọc bằng `jsondecode(file())`, Python bằng `json`, Ansible bằng `-e @file`.
 - Trần pool 5 BE + 5 FE, khớp mức `grafana-ci` đang test.
@@ -177,7 +176,8 @@ README.md
 01: preflight → platform → app → configure → verify → high-availability → summary
                                                └→ security-monitoring (tùy chọn)
 02: guard → app → platform → verify → summary
-06: giữ 19 job hiện có
+06: preflight → etcd → patroni → proxy → application-database → verify → summary
+               └────────── job nào lỗi ──→ diagnose (chỉ đọc)
 05: validate → build → migrate → deploy → verify → publish → summary
                                     └─ lỗi ─→ rollback ─────┘
 03: admit → provision → configure → healthcheck → summary
@@ -191,17 +191,17 @@ README.md
 
 | Job | Input | Việc làm | Output / điều kiện xong |
 |---|---|---|---|
-| `preflight` | `cluster.json`, state nếu đã có | Webhook đang tắt, đủ key, đủ 3 loại template, DB chưa do Patroni quản lý, pool chưa vượt baseline, không có máy tạo dở | VMID và node của template |
+| `preflight` | `cluster.json`, state nếu đã có | Webhook đang tắt, đủ key, đủ 3 loại template, pool chưa vượt baseline, không có máy tạo dở | VMID và node của template |
 | `platform` | `cluster.json` | Plan → gate → apply root `platform` | DB, LB, observer, tunnel đã tạo |
 | `app` | Template, baseline trong `cluster.json` | Plan → gate → apply root `app` | Backend, frontend đã tạo |
-| `configure` | Inventory tự sinh | Chờ SSH, chạy role database, tạo DB và user cho app (`bootstrap_meowcrud.py`), chọn bản baseline, rồi role backend, frontend, loadbalancer | Ansible không lỗi |
+| `configure` | Inventory tự sinh | Chờ SSH, chọn bản baseline, rồi role backend, frontend, loadbalancer | Ansible không lỗi |
 | `verify` | VIP | Kiểm tra `/`, `/lb-status`, `/api/health` và định danh từng máy, rồi ghi capacity | Cả ba trả lời đúng |
 
 Sau 01, `/` là trang mặc định của Nginx. Giao diện MeowCloud chỉ có sau khi 05 deploy.
 
 - Terraform plan, gate và apply nằm chung một job. Tách ra thì phải lưu tfplan giữa các job, và plan có thể cũ khi apply.
 - `compensate`, `restore`, `rollback` là job riêng có `always()` và xét kết quả job trước, nên vẫn chạy khi job kia timeout.
-- `summary` báo đỏ khi job bắt buộc bị fail, cancel hoặc skip ngoài dự kiến, kể cả khi quay lui thành công. Dùng lại cách của `db06_workflow_gate.py`.
+- `summary` báo đỏ khi job bắt buộc bị fail, cancel hoặc skip ngoài dự kiến, kể cả khi quay lui thành công. Dùng chung `workflow_summary.py`.
 
 ## 6. Xử lý lỗi
 
@@ -213,7 +213,10 @@ Sau 01, `/` là trang mặc định của Nginx. Giao diện MeowCloud chỉ có
 | 01 security-monitoring | Loki, Alloy, dashboard | Playbook lỗi | Ansible recap | Fail-closed; job tùy chọn, hiện cảnh báo | Thủ công |
 | 02 app | Backend, frontend | Xóa dở dang | `attempted` và không `applied` | Fail-closed, không đụng `platform`; chạy lại được | Thủ công |
 | 02 platform | HA, DB, LB, observer, tunnel | Ổ RBD đã mất nhưng DB còn tham chiếu | Script đối chiếu state, máy thật và danh sách RBD | Gỡ tham chiếu, retry đúng một lần; lỗi khác thì dừng | Tự động |
-| 06 takeover | PGDATA, etcd, Patroni | Mọi lỗi | Gate hiện có | Fail-closed, chẩn đoán | Thủ công |
+| 06 etcd | Dịch vụ etcd trên ba máy | Không đủ thành viên khỏe | `etcdctl endpoint health` | Fail-closed, tự chạy `diagnose`; sửa rồi chạy lại | Thủ công |
+| 06 patroni | Ổ dữ liệu, container Patroni | Ổ có dữ liệu lạ, DB không lên | Dấu sở hữu trên ổ, `/readiness` | Fail-closed, không xóa dữ liệu, tự chạy `diagnose` | Thủ công |
+| 06 proxy | HAProxy trên hai LB | Cấu hình sai | `haproxy -c` trước khi thay file | Fail-closed, giữ cấu hình cũ | Thủ công |
+| 06 application-database | User, database, `meowcrud.json` | SQL lỗi giữa chừng | Mã lỗi `psql`, `initialized: false` | Fail-closed; chạy lại dùng đúng mật khẩu đã lưu | Thủ công |
 | 05 migrate | Schema DB | Migration lỗi | Exit code, revision Alembic | Fail-closed, forward-fix | Thủ công |
 | 05 deploy | Container ứng dụng | Rollout hoặc smoke lỗi | Digest đang chạy, smoke qua VIP | Rollback theo digest rồi kiểm tra lại | Tự động |
 | 03 provision | LXC mới | Apply dở dang | `attempted` và không `applied` | Fail-closed; lần sau gate chặn vì state lệch capacity | Thủ công |
