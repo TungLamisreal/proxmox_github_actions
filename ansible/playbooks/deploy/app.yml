@@ -3,7 +3,6 @@
   hosts: backends
   become: true
   gather_facts: false
-  serial: "{{ rolling_batch_size | default('100%') }}"
   roles:
     - backend
 
@@ -11,7 +10,6 @@
   hosts: frontends
   become: true
   gather_facts: false
-  serial: "{{ rolling_batch_size | default('100%') }}"
   roles:
     - frontend
 

@@ -1,0 +1,30 @@
+- name: Verify Backend health
+  ansible.builtin.uri:
+    url: http://127.0.0.1:5000/health
+    return_content: true
+    status_code: 200
+  register: backend_health
+  retries: 8
+  delay: 2
+  until: >-
+    backend_health.status == 200 and
+    backend_health.json.status | default('') == 'UP'
+
+- name: Verify pinned Backend application version
+  ansible.builtin.uri:
+    url: http://127.0.0.1:5000/version
+    return_content: true
+    status_code: 200
+  register: backend_version_check
+  retries: 5
+  delay: 2
+  until: backend_version_check.json.version | default('') == backend_version
+  when: backend_image_is_remote and backend_version | length > 0
+
+- name: Verify the running image
+  ansible.builtin.include_role:
+    name: app_image
+    tasks_from: running
+  vars:
+    app_image_name: "{{ backend_image }}"
+    app_image_container: meow-backend-app

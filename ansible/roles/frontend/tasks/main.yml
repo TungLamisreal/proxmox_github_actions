@@ -13,45 +13,11 @@
   failed_when: frontend_host_nginx.rc == 0 and frontend_host_nginx.stdout is match('^ii')
   changed_when: false
 
-- name: Inspect requested Frontend image locally
-  ansible.builtin.command:
-    argv: [docker, image, inspect, "{{ frontend_image }}"]
-  register: frontend_local_image
-  changed_when: false
-  failed_when: false
-
-- name: Require credentials before pulling an uncached GHCR release
-  ansible.builtin.assert:
-    that:
-      - lookup('env', 'GHCR_USERNAME') | length > 0
-      - lookup('env', 'GHCR_TOKEN') | length > 0
-    fail_msg: "GHCR image is missing locally; set GHCR_USERNAME and GHCR_TOKEN in Actions."
-  when: frontend_image_is_remote and frontend_local_image.rc != 0
-  no_log: true
-
-- name: Pull pinned Frontend application release from GHCR
-  when: frontend_image_is_remote and frontend_local_image.rc != 0
-  block:
-    - name: Authenticate with GHCR (temporary)
-      community.docker.docker_login:
-        registry_url: ghcr.io
-        username: "{{ lookup('env', 'GHCR_USERNAME') }}"
-        password: "{{ lookup('env', 'GHCR_TOKEN') }}"
-      no_log: true
-    - name: Pull immutable Frontend image
-      ansible.builtin.command:
-        argv: [docker, pull, "{{ frontend_image }}"]
-  always:
-    - name: Remove temporary GHCR Docker login
-      community.docker.docker_login:
-        registry_url: ghcr.io
-        state: absent
-      no_log: true
-
-- name: Require local Frontend image (fail closed)
-  ansible.builtin.command:
-    argv: [docker, image, inspect, "{{ frontend_image }}"]
-  changed_when: false
+- name: Get the image
+  ansible.builtin.include_role:
+    name: app_image
+  vars:
+    app_image_name: "{{ frontend_image }}"
 
 - name: Create Frontend App and Config directories
   ansible.builtin.file:
@@ -94,26 +60,5 @@
   changed_when: false
   failed_when: frontend_port.rc != 0 or ':80' not in frontend_port.stdout
 
-- name: Health-check actual Frontend UI (official Nginx baseline or MeowCloud CRUD)
-  ansible.builtin.uri:
-    url: http://127.0.0.1:80/
-    status_code: 200
-    return_content: true
-  register: frontend_health
-  retries: 8
-  delay: 2
-  until: >-
-    frontend_health.status == 200 and
-    ((frontend_image_is_remote and 'MeowCloud Elastic Infrastructure' in (frontend_health.content | default('')))
-     or ((not frontend_image_is_remote) and 'Welcome to nginx!' in (frontend_health.content | default(''))))
-
-- name: Verify pinned Frontend application version
-  ansible.builtin.uri:
-    url: http://127.0.0.1:80/version.json
-    return_content: true
-    status_code: 200
-  register: frontend_version_check
-  retries: 5
-  delay: 2
-  until: frontend_version_check.json.version | default('') == frontend_version
-  when: frontend_image_is_remote and frontend_version | length > 0
+- name: Verify the application
+  ansible.builtin.import_tasks: verify.yml

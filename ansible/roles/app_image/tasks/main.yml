@@ -1,0 +1,34 @@
+- name: Look for the image on this machine
+  ansible.builtin.command:
+    argv: [docker, image, inspect, "{{ app_image_name }}"]
+  register: app_image_local
+  failed_when: app_image_local.rc not in [0, 1]
+  changed_when: false
+
+- name: Download the image from GHCR
+  when: app_image_local.rc == 1
+  block:
+    - name: Require a GHCR image and credentials
+      ansible.builtin.assert:
+        that:
+          - app_image_name is match('ghcr[.]io/')
+          - lookup('ansible.builtin.env', 'GHCR_USERNAME') | length > 0
+          - lookup('ansible.builtin.env', 'GHCR_TOKEN') | length > 0
+        fail_msg: "{{ app_image_name }} is not on this machine and cannot be downloaded without GHCR_USERNAME and GHCR_TOKEN."
+
+    - name: Log in to GHCR
+      community.docker.docker_login:
+        registry_url: ghcr.io
+        username: "{{ lookup('ansible.builtin.env', 'GHCR_USERNAME') }}"
+        password: "{{ lookup('ansible.builtin.env', 'GHCR_TOKEN') }}"
+      no_log: true
+
+    - name: Download the image
+      ansible.builtin.command:
+        argv: [docker, pull, "{{ app_image_name }}"]
+  always:
+    - name: Log out of GHCR
+      community.docker.docker_login:
+        registry_url: ghcr.io
+        state: absent
+      no_log: true

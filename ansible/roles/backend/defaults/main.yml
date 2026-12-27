@@ -1,5 +1,14 @@
-backend_release: "{{ (lookup('ansible.builtin.file', '/opt/meowcloud-iac/state/app-release.json', errors='ignore') | default('{}', true)) | from_json }}"
+backend_release: "{{ lookup('ansible.builtin.env', 'APP_RELEASE') | default(lookup('ansible.builtin.file', '/opt/meowcloud-iac/state/app-release.json', errors='ignore'), true) | default('{}', true) | from_json }}"
 backend_image: "{{ backend_release.backend_image | default('meow-backend:latest') }}"
 backend_image_is_remote: "{{ backend_image.startswith('ghcr.io/') }}"
 backend_version: "{{ backend_release.version | default('') }}"
 backend_crud_config: "{{ (lookup('ansible.builtin.file', '/opt/meowcloud-iac/state/meowcrud.json', errors='ignore') | default('{}', true)) | from_json }}"
+backend_environment: >-
+  {{ {
+    'DB_HOST': backend_crud_config.db_host,
+    'DB_PORT': backend_crud_config.db_port | string,
+    'DB_NAME': backend_crud_config.db_name,
+    'DB_USER': backend_crud_config.db_user,
+    'DB_PASSWORD': backend_crud_config.db_password,
+    'DEMO_TOKEN': backend_crud_config.demo_token
+  } if (backend_crud_config.initialized | default(false) | bool) else {} }}

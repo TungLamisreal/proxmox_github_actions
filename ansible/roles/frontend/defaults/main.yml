@@ -1,4 +1,4 @@
-frontend_release: "{{ (lookup('ansible.builtin.file', '/opt/meowcloud-iac/state/app-release.json', errors='ignore') | default('{}', true)) | from_json }}"
+frontend_release: "{{ lookup('ansible.builtin.env', 'APP_RELEASE') | default(lookup('ansible.builtin.file', '/opt/meowcloud-iac/state/app-release.json', errors='ignore'), true) | default('{}', true) | from_json }}"
 frontend_image: "{{ frontend_release.frontend_image | default('nginx:alpine') }}"
 frontend_image_is_remote: "{{ frontend_image.startswith('ghcr.io/') }}"
 frontend_version: "{{ frontend_release.version | default('') }}"
