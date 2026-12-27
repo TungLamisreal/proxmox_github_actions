@@ -14,6 +14,7 @@ backends=(192.168.150.101 192.168.150.102)
 frontends=(192.168.150.171 192.168.150.172)
 loadbalancers=(192.168.150.61 192.168.150.62)
 machines=("${backends[@]}" "${frontends[@]}")
+added=(192.168.150.103 192.168.150.173)
 export ANSIBLE_ROLES_PATH="$repository/ansible/roles" ANSIBLE_NOCOLOR=1
 
 finish() {
@@ -27,7 +28,7 @@ finish() {
     docker exec "${loadbalancers[0]}" sh -c 'cat /etc/nginx/conf.d/loadbalancer.conf; tail -n 40 /var/log/nginx/error.log' 2>&1 || true
   fi
   touch "$work/stop"
-  docker rm -f -v "${machines[@]}" "${loadbalancers[@]}" "$database" >/dev/null 2>&1 || true
+  docker rm -f -v "${machines[@]}" "${added[@]}" "${loadbalancers[@]}" "$database" >/dev/null 2>&1 || true
   docker network rm "$network" >/dev/null 2>&1 || true
   sudo rm -rf "$work" /opt/meowcloud-iac
   exit "$status"
@@ -41,10 +42,28 @@ start_machine() {
 
 play() {
   echo "=== $1"
-  ansible-playbook -i "$work/inventory.ini" "$repository/ansible/playbooks/$1.yml" \
+  ansible-playbook -i "$work/inventory.ini" "$repository/ansible/playbooks/$1.yml" "${@:2}" \
     -e ansible_connection=community.docker.docker > >(tee -a "$work/ansible.log") 2>&1
 }
 
+load_images() {
+  local jobs=()
+  for machine in "$@"; do
+    timeout 60 bash -c "until docker exec $machine docker info >/dev/null 2>&1; do sleep 1; done"
+    docker exec --interactive "$machine" docker load --quiet < "$work/images.tar" &
+    jobs+=($!)
+  done
+  for job in "${jobs[@]}"; do wait "$job"; done
+}
+
+render_inventory() {
+  PYTHONPATH="$repository/scripts" python3 -c "
+from meowcloud.config import load_cluster
+from meowcloud.inventory import render
+print(render(load_cluster(), $1, $1))" > "$work/inventory.ini"
+}
+
+balanced() { docker exec "$1" grep -cE "server ($(IFS='|'; echo "${added[*]}")):" /etc/nginx/conf.d/loadbalancer.conf || true; }
 release() { jq -nc --arg tag "$1" '{backend_image: "ghcr.io/test/backend:\($tag)", frontend_image: "ghcr.io/test/frontend:\($tag)", version: $tag}'; }
 containers() { for machine in "${machines[@]}"; do docker exec "$machine" docker ps --quiet --no-trunc; done; }
 stopped() { docker exec "$1" grep -cE ' down;$' /etc/nginx/conf.d/loadbalancer.conf || true; }
@@ -84,19 +103,10 @@ docker network create --subnet 192.168.150.0/24 "$network" >/dev/null
 for machine in "${machines[@]}"; do start_machine application "$machine"; done
 for machine in "${loadbalancers[@]}"; do start_machine loadbalancer "$machine"; done
 docker run --detach --name "$database" --network "$network" --ip "$database" -e "POSTGRES_PASSWORD=$password" -e POSTGRES_DB=app postgres:15-alpine >/dev/null
-loading=()
-for machine in "${machines[@]}"; do
-  timeout 60 bash -c "until docker exec $machine docker info >/dev/null 2>&1; do sleep 1; done"
-  docker exec --interactive "$machine" docker load --quiet < "$work/images.tar" &
-  loading+=($!)
-done
-for job in "${loading[@]}"; do wait "$job"; done
+load_images "${machines[@]}"
 
 sudo install -d -o "$USER" "$state"
-PYTHONPATH="$repository/scripts" python3 -c '
-from meowcloud.config import load_cluster
-from meowcloud.inventory import render
-print(render(load_cluster(), 2, 2))' > "$work/inventory.ini"
+render_inventory 2
 
 play deploy/app
 check
@@ -148,3 +158,25 @@ play checks/release
 check
 require_no_failed_request rollback
 echo "OK: every machine returned to the recorded release"
+
+for machine in "${added[@]}"; do start_machine application "$machine"; done
+load_images "${added[@]}"
+start_load scaling
+render_inventory 3
+play deploy/app --limit backend-03,frontend-03
+for loadbalancer in "${loadbalancers[@]}"; do test "$(balanced "$loadbalancer")" = 0; done
+play deploy/app --limit loadbalancers
+for loadbalancer in "${loadbalancers[@]}"; do test "$(balanced "$loadbalancer")" = 2; done
+play checks/release
+play checks/pools --limit loadbalancers
+echo "OK: the new machines receive requests only after their own check"
+
+play deploy/drain -e drained_machines=backend-03,frontend-03
+for loadbalancer in "${loadbalancers[@]}"; do test "$(stopped "$loadbalancer")" = 2; done
+render_inventory 2
+play deploy/app --limit loadbalancers
+docker rm -f -v "${added[@]}" >/dev/null
+play checks/release
+check
+require_no_failed_request scaling
+echo "OK: two machines were added and removed without a failed request"
