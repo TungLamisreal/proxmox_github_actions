@@ -20,7 +20,7 @@ finish() {
       docker logs --tail 80 "patroni-$host" 2>&1 || true
     done
   fi
-  docker rm -f "patroni-$db1" "patroni-$db2" "etcd-$db1" "etcd-$db2" "etcd-$observer" haproxy >/dev/null 2>&1 || true
+  docker rm -f "$db1" "$db2" "$observer" "patroni-$db1" "patroni-$db2" "etcd-$db1" "etcd-$db2" "etcd-$observer" haproxy >/dev/null 2>&1 || true
   docker network rm "$network" >/dev/null 2>&1 || true
   sudo rm -rf "$work"
   exit "$status"
@@ -68,6 +68,16 @@ python3 "$repository/scripts/render_inventory.py" --baseline --output "$work/inv
 ansible-playbook -i "$work/inventory.ini" "$here/render.yml" \
   -e "render_directory=$work" -e "ansible_python_interpreter=$(command -v python3)" \
   -e vault_postgres_password=test-superuser
+
+docker build --quiet --target guest --tag database-guest "$here"
+docker run --detach --name "$observer" database-guest sleep infinity >/dev/null
+for host in "$db1" "$db2"; do docker run --detach --network none --name "$host" database-guest sleep infinity >/dev/null; done
+for attempt in first second; do
+  ANSIBLE_ROLES_PATH="$repository/ansible/roles" ansible-playbook -i "$work/inventory.ini" "$here/install_packages.yml" \
+    -e ansible_connection=community.docker.docker -e "etcd_runner_package_directory=$work/packages" | tee "$work/$attempt.log"
+done
+test "$(grep -c 'changed=0 ' "$work/second.log")" = 3
+echo "OK: databases without a network installed etcd, and the second run changed nothing"
 
 for host in "$db1" "$db2" "$observer"; do start_etcd "$host"; done
 wait_for "etcd has a leader" 60 docker exec -e ETCDCTL_API=3 "etcd-$observer" etcdctl endpoint health \

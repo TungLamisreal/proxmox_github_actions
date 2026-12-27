@@ -1,0 +1,14 @@
+---
+- name: Install etcd on databases without a network
+  hosts: databases:monitoring
+  gather_facts: false
+  any_errors_fatal: true
+  tasks:
+    - name: Run the package tasks of the role
+      ansible.builtin.include_role:
+        name: etcd
+        tasks_from: packages
+
+    - name: Require a working etcd
+      ansible.builtin.command: etcd --version
+      changed_when: false

@@ -1,0 +1,43 @@
+- name: Create the package directory
+  ansible.builtin.file:
+    path: "{{ etcd_package_directory }}"
+    state: directory
+    mode: '0755'
+
+- name: Refresh the package lists on the machine with Internet access
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 3600
+    lock_timeout: 180
+  when: inventory_hostname in groups.monitoring
+
+- name: Download the packages on the machine with Internet access
+  ansible.builtin.shell: "apt-get download {{ item }} && mv {{ item }}_*.deb {{ item }}.deb"
+  args:
+    chdir: "{{ etcd_package_directory }}"
+    creates: "{{ etcd_package_directory }}/{{ item }}.deb"
+  loop: "{{ etcd_packages }}"
+  when: inventory_hostname in groups.monitoring
+
+- name: Bring the packages to the runner
+  ansible.builtin.fetch:
+    src: "{{ etcd_package_directory }}/{{ item }}.deb"
+    dest: "{{ etcd_runner_package_directory }}/"
+    flat: true
+  loop: "{{ etcd_packages }}"
+  when: inventory_hostname in groups.monitoring
+
+- name: Send the packages to the databases
+  ansible.builtin.copy:
+    src: "{{ etcd_runner_package_directory }}/{{ item }}.deb"
+    dest: "{{ etcd_package_directory }}/{{ item }}.deb"
+    mode: '0644'
+  loop: "{{ etcd_packages }}"
+  when: inventory_hostname in groups.databases
+
+- name: Install etcd without starting the Debian service
+  ansible.builtin.apt:
+    deb: "{{ etcd_package_directory }}/{{ item }}.deb"
+    policy_rc_d: 101
+    lock_timeout: 180
+  loop: "{{ etcd_packages }}"

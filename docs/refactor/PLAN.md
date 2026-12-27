@@ -465,6 +465,10 @@ verify:    VIP → định danh, dịch vụ từng máy → ghi capacity
 
 **Chưa kiểm chứng:** các task cài đặt của role (apt, systemd, mount ổ, chuyển image) chưa chạy trên máy thật. Test cụm bằng container chỉ chạy được trên CI. Máy Windows đang tắt hypervisor để chạy VMware nên không thử trước được.
 
+**Lỗi khi chạy thật lần đầu (run 52141140924):** job `etcd` đứng ở bước cài gói trên db-01 và db-02. pfSense có rule tạo ngày 2026-11-06 chặn hai máy DB ra Internet; log ghi `block 192.168.150.71 → 1.1.1.1:53`, còn observer và LB ra được. CI không thấy vì container nào cũng có mạng.
+**Sửa:** giữ nguyên firewall. Observer tải hai gói etcd, runner chuyển sang máy DB, giống cách đang gửi image Patroni. Test CI cài gói trên hai container DB không có mạng, rồi chạy lần hai phải không đổi gì.
+**Còn để lại:** DNS của máy DB trỏ tới `1.1.1.1` và `8.8.8.8`, đều bị pfSense chặn. Chưa đổi vì sửa cấu hình cloud-init có thể làm máy DB khởi động lại.
+
 **Tiêu chí xong:** từ `rebuild`, 02 → 01 → 06 `deploy` xanh; `deploy` lần hai không tạo lại container; `health` xanh; 01 chạy lại sau 06 vẫn xanh. Thử failover trên máy thật là bước riêng, bạn duyệt trước.
 
 ### PR 10: Workflow 05
