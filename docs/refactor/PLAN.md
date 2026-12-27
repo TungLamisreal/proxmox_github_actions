@@ -465,6 +465,10 @@ verify:    VIP → định danh, dịch vụ từng máy → ghi capacity
 
 **Chưa kiểm chứng:** các task cài đặt của role (apt, systemd, mount ổ, chuyển image) chưa chạy trên máy thật. Test cụm bằng container chỉ chạy được trên CI. Máy Windows đang tắt hypervisor để chạy VMware nên không thử trước được.
 
+**Lỗi khi chạy thật lần đầu (run 52141140924):** job `etcd` đứng ở bước cài gói trên db-01 và db-02. pfSense có rule tạo ngày 2026-11-06 chặn hai máy DB ra Internet; log ghi `block 192.168.150.71 → 1.1.1.1:53`, còn observer và LB ra được. CI không thấy vì container nào cũng có mạng.
+**Sửa:** giữ nguyên firewall. Observer tải hai gói etcd, runner chuyển sang máy DB, giống cách đang gửi image Patroni. Test CI cài gói trên hai container DB không có mạng, rồi chạy lần hai phải không đổi gì.
+**Còn để lại:** DNS của máy DB trỏ tới `1.1.1.1` và `8.8.8.8`, đều bị pfSense chặn. Chưa đổi vì sửa cấu hình cloud-init có thể làm máy DB khởi động lại.
+
 **Tiêu chí xong:** từ `rebuild`, 02 → 01 → 06 `deploy` xanh; `deploy` lần hai không tạo lại container; `health` xanh; 01 chạy lại sau 06 vẫn xanh. Thử failover trên máy thật là bước riêng, bạn duyệt trước.
 
 ### PR 10: Workflow 05
@@ -561,6 +565,25 @@ Chủ repo bật cụm khi được báo, và tự chạy hoặc duyệt từng 
 ## Merge cuối
 
 Một PR từ `rebuild` vào `main`, chủ repo tự merge. PR này chạm `apps/**` nên sẽ kích hoạt workflow 05. Trước khi merge: bật sẵn cụm, hoặc đặt `MEOWCLOUD_APP_CICD_ENABLED=false`.
+
+## Mở rộng: tách CT120
+
+CT120 đang giữ nhiều vai trò cùng lúc. Chưa tách trong lần làm lại này; danh sách dưới đây là những thứ phải xử lý nếu tách.
+
+| CT120 đang giữ | Nằm ở đâu | Khi tách phải làm gì |
+|---|---|---|
+| Runner chạy mọi workflow hạ tầng | Label `self-hosted` | Đăng ký runner mới, cài lại Terraform, Ansible, Docker |
+| Terraform state | `/opt/meowcloud-iac/state/*.tfstate` | Chuyển sang nơi lưu dùng chung có khóa, hoặc chép nguyên file khi không có workflow chạy |
+| Trạng thái khác: số máy, bản app, tài khoản DB | `/opt/meowcloud-iac/state/*.json` | Chuyển cùng Terraform state |
+| Inventory | `/opt/meowcloud-iac/ansible/inventory.ini` | Sinh lại được từ `cluster.json` và số máy |
+| CA và khóa của etcd | `~/.local/state/meowcloud/db-ha-etcd-pki` | Phải chuyển; mất thì phải cấp lại chứng chỉ cho cả cụm |
+| SSH key và mật khẩu Vault | `~/.ssh`, `~/.vault_pass` | Tạo key mới; key vào Proxmox đang giới hạn `from="192.168.150.20"` |
+| Trung chuyển gói etcd từ observer sang DB | `/var/tmp/meowcloud-etcd` | Runner mới phải SSH được tới cả observer và DB |
+| Build image Patroni rồi gửi sang DB | Docker trên CT120 | Runner mới cần Docker, hoặc dùng registry nội bộ |
+| Webhook nhận cảnh báo để scale | `192.168.150.20:5000` | Đổi `observer_webhook_url` và địa chỉ trong playbook `28` |
+
+- PR 15 cài sẵn etcd và Patroni vào template DB thì bỏ được hai dòng trung chuyển và build image.
+- Nếu tách, tách webhook ra trước: nó nhận request từ mạng, còn runner giữ key vào cả cụm.
 
 ## Việc của chủ repo
 

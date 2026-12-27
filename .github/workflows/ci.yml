@@ -146,6 +146,7 @@ jobs:
           cache: pip
           cache-dependency-path: requirements-dev.txt
       - run: python -m pip install -r requirements-dev.txt
+      - run: ansible-galaxy collection install --no-deps -r ansible/requirements.yml
       - run: bash tests/database_cluster/run.sh
 
   summary:

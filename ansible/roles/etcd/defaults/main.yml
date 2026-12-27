@@ -1,5 +1,8 @@
 etcd_pki_directory: "{{ lookup('ansible.builtin.env', 'DATABASE_PKI_DIRECTORY') }}"
 etcd_members: "{{ groups.databases + groups.monitoring }}"
+etcd_packages: [etcd-server, etcd-client]
+etcd_package_directory: /var/cache/meowcloud-etcd
+etcd_runner_package_directory: /var/tmp/meowcloud-etcd
 etcd_client_environment:
   ETCDCTL_API: "3"
   ETCDCTL_CACERT: /etc/meowcloud/tls/ca.pem
