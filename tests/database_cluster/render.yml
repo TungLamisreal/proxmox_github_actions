@@ -1,0 +1,56 @@
+---
+- name: Render the real role templates for containers
+  hosts: databases:monitoring:loadbalancers
+  connection: local
+  gather_facts: false
+  vars:
+    render_roles: "{{ playbook_dir }}/../../ansible/roles"
+    render_target: "{{ render_directory }}/{{ ansible_host }}"
+    render_files:
+      databases:
+        - {source: etcd/templates/etcd.yml.j2, target: etcd/etcd.yml}
+        - {source: patroni/templates/patroni.yml.j2, target: patroni/patroni.yml}
+      monitoring:
+        - {source: etcd/templates/etcd.yml.j2, target: etcd/etcd.yml}
+      loadbalancers:
+        - {source: database_proxy/templates/haproxy.cfg.j2, target: haproxy/haproxy.cfg}
+  tasks:
+    - name: Load the defaults of both roles
+      ansible.builtin.include_vars: "{{ render_roles }}/{{ item }}/defaults/main.yml"
+      loop: [etcd, patroni]
+
+    - name: Create the target directories
+      ansible.builtin.file:
+        path: "{{ render_target }}/{{ item.target | dirname }}/tls"
+        state: directory
+        mode: '0755'
+      loop: "{{ render_files[group_names[0]] }}"
+
+    - name: Render the templates
+      ansible.builtin.template:
+        src: "{{ render_roles }}/{{ item.source }}"
+        dest: "{{ render_target }}/{{ item.target }}"
+        mode: '0644'
+      loop: "{{ render_files[group_names[0]] }}"
+
+    - name: Copy the member certificate
+      ansible.builtin.copy:
+        src: "{{ etcd_pki_directory }}/{{ item.source }}"
+        dest: "{{ render_target }}/etcd/tls/{{ item.target }}"
+        mode: '0600'
+      loop:
+        - {source: ca.pem, target: ca.pem}
+        - {source: "{{ inventory_hostname }}.pem", target: etcd-server.pem}
+        - {source: "{{ inventory_hostname }}.key", target: etcd-server-key.pem}
+      when: inventory_hostname in etcd_members
+
+    - name: Copy the Patroni client certificate
+      ansible.builtin.copy:
+        src: "{{ patroni_pki_directory }}/{{ item.source }}"
+        dest: "{{ render_target }}/patroni/tls/{{ item.target }}"
+        mode: '0600'
+      loop:
+        - {source: ca.pem, target: ca.pem}
+        - {source: patroni-client.pem, target: patroni-client.pem}
+        - {source: patroni-client.key, target: patroni-client-key.pem}
+      when: inventory_hostname in groups.databases

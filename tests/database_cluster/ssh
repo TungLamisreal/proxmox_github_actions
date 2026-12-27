@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+set -euo pipefail
+command="${!#}"
+login="${*: -2:1}"
+exec bash -c "${command/meow-patroni/patroni-${login#root@}}"
