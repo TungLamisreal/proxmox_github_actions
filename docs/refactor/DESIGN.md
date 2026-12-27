@@ -86,7 +86,7 @@ Hiện các workflow phụ thuộc nhau qua file dùng chung mà nhiều bên c�
 |---|---|
 | Mỗi state có phạm vi riêng | Autoscale chỉ mở state `app`, nên plan của nó không thể xóa DB hay LB |
 | Tính lại được thì không lưu | Bỏ `inventory.ini` dùng chung; mỗi job tự sinh từ `cluster.json` và capacity |
-| Giao tiếp qua input/output khai báo rõ | `provision` trả `created_vmids`; `compensate` chỉ dùng danh sách đó |
+| Giao tiếp qua input/output khai báo rõ | `create` trả danh sách VMID; `cleanup` chỉ dùng danh sách đó |
 | Truyền cấu hình vào | Template được chọn ở `preflight` rồi truyền vào Terraform bằng biến, Terraform không tự gọi script |
 | Cùng quy trình, khác luật | 01, 03, 04 dùng chung action "plan → gate → apply", mỗi nơi chọn một luật gate |
 
@@ -124,7 +124,7 @@ Những phụ thuộc vẫn giữ: 06 cần DB do 01 tạo; 05, 03 và 04 cần 
 | `app-release.json` | 05 ghi, 02 xóa; chưa có file thì role dùng image có sẵn trong template |
 | `meowcrud.json` | 06 |
 
-**Capacity là số máy đã được xác nhận chạy tốt**, nên 03 chỉ ghi sau khi healthcheck đạt. Nếu lỗi trước đó, file vẫn giữ số cũ và `compensate` chỉ cần đưa hạ tầng về đúng số đó.
+**Capacity là số máy đã được xác nhận chạy tốt**, nên 03 chỉ ghi sau khi healthcheck đạt. Nếu lỗi trước đó, file vẫn giữ số cũ và `cleanup` chỉ cần đưa hạ tầng về đúng số đó.
 
 ### SSH key
 
@@ -180,8 +180,8 @@ README.md
                └────────── job nào lỗi ──→ diagnose (chỉ đọc)
 05: build → migrate → deploy → verify → summary
                          └─ lỗi ─→ rollback ─┘
-03: admit → provision → configure → healthcheck → summary
-                └────────── lỗi sau apply ──→ compensate ─┘
+03: create → configure → verify → summary
+              └── lỗi sau apply ──→ cleanup ─┘
 04: admit → drain → destroy → verify → summary
                └ lỗi trước destroy → restore ─┘
 00: build → verify-templates → summary
@@ -200,7 +200,7 @@ README.md
 Sau 01, `/` là trang mặc định của Nginx. Giao diện MeowCloud chỉ có sau khi 05 deploy.
 
 - Terraform plan, gate và apply nằm chung một job. Tách ra thì phải lưu tfplan giữa các job, và plan có thể cũ khi apply.
-- `compensate`, `restore`, `rollback` là job riêng có `always()` và xét kết quả job trước, nên vẫn chạy khi job kia timeout.
+- `cleanup`, `restore`, `rollback` là job riêng có `always()` và xét kết quả job trước, nên vẫn chạy khi job kia timeout.
 - `summary` báo đỏ khi job bắt buộc bị fail, cancel hoặc skip ngoài dự kiến, kể cả khi quay lui thành công. Dùng chung `workflow_summary.py`.
 
 ## 6. Xử lý lỗi
