@@ -710,6 +710,8 @@ RAM tính cho mỗi máy mới: 512 MB (`memory_request_mb` trong `cluster.json`
 
 **Vì sao tính đủ VM:** VM lấy RAM rồi hầu như không trả lại node, kể cả khi bên trong chỉ là cache. Hai VM database tăng từ 442 lên khoảng 1500 MB khi 06 cài xong. Nếu chỉ nhìn số hiện tại thì ngay sau khi dựng lại cụm, node2 và node3 trông trống hơn thật khoảng 1 GB. LXC không bị vậy, vì cache của LXC là cache của node và lấy lại được.
 
+**Ballooning cho VM database:** branch `rebuild-db-ballooning`, mỗi VM giữ ít nhất 1536 trong 2048 MB. Proxmox chỉ đòi lại RAM khi node dùng quá 80%. Thiết bị balloon chỉ có sau khi VM tắt hẳn rồi bật lại, nên có hiệu lực khi dựng lại máy bằng 02 → 01 → 06; Terraform không tự khởi động lại database đang chạy. Công thức chọn node vẫn tính đủ 2048 MB, vì VM có thể lấy lại phần đã trả. Chưa kiểm chứng trên lab.
+
 **Vì sao chừa 768 MB:** với 1024 MB, node2 và node3 nằm đúng ranh giới, lúc đạt lúc không theo dao động khoảng 100 MB. Phần này dành cho hệ thống và Ceph OSD.
 
 **Rủi ro có sẵn:** `osd_memory_target` là 4 GB trên node 7,7 GB. OSD đang dùng 1,1 đến 1,3 GB và được phép tăng tiếp. **Quyết định: không đổi RAM của Ceph**, vì trước đây hạ RAM từng làm hỏng monitor. Nếu Ceph dùng thêm RAM, bước 2 thấy node không đủ chỗ và không đặt máy mới ở đó.
