@@ -419,6 +419,8 @@ verify:    VIP → định danh, dịch vụ từng máy → ghi capacity
 **Chưa kiểm chứng:** 02 gỡ đăng ký HA mới; log của node Proxmox vào Loki (chưa có gói tin nào bị ghi log).
 **Test chập chờn cần xử lý:** bước kiểm tra dashboard bằng browser trong `grafana-ci` lúc đỏ lúc xanh. Run 43712605063 (tháng 11) và 51962090446 đỏ; run 51961763357 xanh dù code dashboard không đổi. Log của lần đỏ báo `frontend-05 outside 820px viewport`. Nghi vấn, chưa đo: Grafana xếp chồng các bảng khi vùng nội dung hẹp hơn 768px, và cửa sổ 820px trừ thanh bên thì sát ngưỡng đó. Bước tiếp: in chiều rộng thật và vị trí hai bảng, chụp màn hình khi lỗi, rồi mới sửa.
 
+**Sửa sau, PR riêng:** `node_exporter` được đọc mỗi 15 giây thay vì 5 giây. Đo ngày 2026-12-27: mỗi lần đọc trả khoảng 170 KB và tốn khoảng 1,4% một nhân trên máy app, trong khi không rule hay dashboard nào dùng nó. `lxc_exporter` giữ 5 giây vì rule scale và Grafana dùng nó.
+
 ### PR 9: Workflow 06, dựng cụm database
 
 **Lý do:** 05, 03 và 04 đều cần cụm DB. Bản cũ có 21 job vì phải biến hai PostgreSQL độc lập đang có dữ liệu thành cụm Patroni. Bản mới để Patroni tự tạo dữ liệu từ đầu, nên không còn các bước chuyển đổi đó.
@@ -519,7 +521,15 @@ verify:    VIP → định danh, dịch vụ từng máy → ghi capacity
 **Lý do:** khoảng 200 dòng Bash trong YAML. Làm sau cùng vì template cũ vẫn dùng được.
 **File:** viết lại `00`; tạo `scripts/verify_templates.sh`; sửa image baseline để `/health` khớp với app; Packer và các lệnh SSH tới Proxmox dùng key Proxmox.
 **Gộp template:** còn một template app và một template DB, cộng máy gốc 9000. `01` tìm node đang giữ template thay vì dùng bảng cố định. Trước khi xóa template thừa, thử HA chuyển một template tạm khi tắt node3 rồi clone từ nó. Không được thì giữ cách cũ.
-**Template observer:** cài sẵn Grafana, Loki và Alloy. Cấu hình và mật khẩu vẫn do Ansible đưa vào.
+**Cài sẵn vào template**, để dựng lại không phải tải từ Internet. Lần chạy `01` ngày 2026-12-27 mất hơn 10 phút chỉ để tải bộ cài Grafana 482 MB ở tốc độ khoảng 0,44 MB/s.
+
+| Template | Cài sẵn |
+|---|---|
+| Observer | Grafana, Loki, Alloy, etcd |
+| LB | HAProxy |
+| DB | etcd, image Patroni thay cho `postgres:15-alpine` |
+
+Template chỉ chứa phần mềm, mọi dịch vụ ở trạng thái tắt. Cấu hình, chứng chỉ, mật khẩu và dữ liệu vẫn do Ansible đưa vào. Role giữ bước cài: có sẵn thì bỏ qua, thiếu thì tải. Phiên bản Grafana chỉ ghi ở một nơi cho cả Packer và role.
 **Test:** thiếu template, sai marker, không xóa template đang dùng; `packer validate` trong CI.
 
 ### PR 16: Siết quyền truy cập Proxmox
@@ -561,6 +571,20 @@ Chủ repo bật cụm khi được báo, và tự chạy hoặc duyệt từng 
 
 - `main` và `rebuild` dùng chung cụm. Sau L1, không chạy workflow hạ tầng từ `main`.
 - Giữ webhook tắt tới hết PR 13, vì bản cũ luôn dispatch `main`.
+
+## Mở rộng: Giao thức Healing
+
+Làm sau PR 17, khi mọi luồng chính đã chạy thật. Không chặn các PR ở trên.
+
+| Bước | Nội dung |
+|---|---|
+| 1. Phát hiện | Hai cảnh báo từ `node_exporter`: máy không trả lời, ổ đĩa sắp đầy |
+| 2. Báo cho người | Alertmanager gửi thông báo; kênh gửi chưa chọn |
+| 3. Tự sửa | Chỉ backend và frontend, vì chúng không giữ dữ liệu: gỡ máy hỏng, tạo lại đúng máy đó, kiểm tra rồi đưa vào LB |
+
+- Database không tự sửa bằng luồng này: Patroni đã tự chuyển máy chính, phần còn lại dừng và báo người.
+- Ổ đĩa sắp đầy chỉ báo, không tự xóa dữ liệu.
+- Có giới hạn số lần và không sửa nhiều máy cùng lúc: node mất mạng làm nhiều máy cùng báo chết, và ba node dùng chung một SSD.
 
 ## Merge cuối
 
