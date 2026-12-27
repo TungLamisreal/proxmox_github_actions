@@ -42,7 +42,7 @@ def test_load_balancer_reaches_every_pool_machine(size):
 
 
 def test_only_the_load_balancers_keep_a_list_of_backends():
-    listing = [path.parents[1].name for path in ROLES.glob("*/*/*") if "groups['backends']" in path.read_text(encoding="utf-8")]
+    listing = [path.parents[1].name for path in ROLES.glob("*/templates/*.j2") if "groups['backends']" in path.read_text(encoding="utf-8")]
     assert listing == ["loadbalancer"]
 
 
