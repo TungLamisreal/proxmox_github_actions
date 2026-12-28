@@ -675,6 +675,16 @@ Ví dụ backend, 2 core mỗi máy: đang dùng 4,5 core → 4,5 / 1,2 = 3,75 �
 | Trước khi tạo | `03` tính lại đúng công thức đó ngay trước `terraform apply` | Tải giảm trong lúc workflow khởi động hoặc xếp hàng |
 | Bớt | Tính theo mức **cao nhất** trong 10 phút gần nhất, mỗi lần 1 máy | Tải lên xuống theo nhịp: máy được giữ lại |
 
+**Khi có máy đang tắt:** công thức cho số máy **đang chạy** cần có, rồi cộng thêm số máy tắt. Ví dụ ghi 3 backend, 1 máy tắt, 2 máy còn lại dùng 3,8 core: cần 4 máy chạy, cộng 1 máy tắt là 5. CPU được tính trên các máy đang chạy.
+
+| Có máy tắt | Quyết định |
+|---|---|
+| Khi muốn thêm | Vẫn thêm. Tải đo được chỉ có thể thấp hơn thật |
+| Khi muốn bớt | Không bớt |
+| Không máy nào trả lời | Đứng yên, vì nhiều khả năng hệ thống đo bị hỏng |
+
+Máy tắt vẫn chiếm chỗ trong giới hạn 5 máy, và không được dựng lại khi tải thấp. Hai việc đó thuộc "Giao thức Healing".
+
 Lịch sử tải nằm trong Prometheus (`min_over_time`, `max_over_time`), nên vòng lặp khởi động lại không mất gì.
 
 Mô phỏng một giờ, backend, giả định `03` mất 180 giây và `04` mất 90 giây. Đây là mô phỏng, chưa đo trên máy thật:
@@ -693,7 +703,7 @@ Mô phỏng một giờ, backend, giả định `03` mất 180 giây và `04` m�
 
 Lấy số liệu 5 phút gần nhất từ Proxmox (`rrddata`), không lấy một thời điểm.
 
-1. RAM trống của node = RAM còn dùng được trừ phần các máy ảo (VM) trên node **còn có thể xin thêm**. Mỗi VM luôn được tính đủ mức cấp, ví dụ db-01 là 2048 MB dù đang giữ 1697 MB.
+1. RAM trống của node = RAM còn dùng được trừ phần các máy ảo (VM) trên node **còn có thể xin thêm**. Mỗi VM luôn được tính đủ mức cấp, ví dụ db-01 là 2048 MB dù đang giữ 1697 MB. Máy của cụm đang tắt vẫn được giữ chỗ: 512 MB cho backend và frontend, đủ mức cấp cho các máy khác.
 2. Loại node không online, CPU trung bình từ 80%, hoặc RAM trống sau khi đặt máy dưới 768 MB.
 3. Chọn node đang có ít máy tăng thêm nhất.
 4. Bằng nhau thì chọn node còn nhiều RAM nhất.
@@ -723,7 +733,8 @@ Ba node là máy ảo trên cùng một máy tính, dùng chung CPU và SSD. Ch�
 | Tình huống | Làm gì |
 |---|---|
 | Không hỏi được Prometheus, GitHub hoặc file capacity sai | Đứng yên |
-| Có máy trong pool không trả số liệu | Đứng yên |
+| Không máy nào trong pool trả số liệu | Đứng yên |
+| Có máy trong pool đang tắt | Vẫn được thêm, không được bớt |
 | Có workflow 00 đến 06 đang chạy hoặc chờ | Đứng yên |
 | 2 lần chạy gần nhất của 03 (hoặc 04) đều lỗi | Không gọi lại workflow đó tới khi có một lần chạy tay xanh |
 | Cần nhiều máy hơn | Gọi 03, tối đa 2 máy mỗi lần; cả hai pool cùng thiếu thì mỗi bên 1 |
@@ -772,7 +783,9 @@ Các nhóm luật và danh sách IP của firewall được tạo tay trên Prox
 | `test_scaleout_frontend_healthcheck` (so chuỗi `curl`) | `checks/pools.yml`, chạy thật trong `tests/rolling_release` |
 | `test_frontend_proxies_to_every_backend` | `test_only_the_load_balancers_keep_a_list_of_backends` |
 
-**Chưa kiểm chứng:** Terraform thật với luật `scale-in` trong `cleanup`; phần Prometheus của `checks/pools.yml`; thời gian chạy. Webhook cũ gọi `03` bằng input cũ nên không dùng được nữa; vẫn tắt tới PR 13.
+**Máy cũ đang tắt không cản `03`:** chỉ database, LB và máy mới được kiểm tra.
+
+**Chưa kiểm chứng:** `03` khi có máy tắt trên Proxmox thật (Terraform có thể bật lại máy đó, và nhiều khả năng dừng nếu cả node mất kết nối); Terraform thật với luật `scale-in` trong `cleanup`; phần Prometheus của `checks/pools.yml`; thời gian chạy. Webhook cũ gọi `03` bằng input cũ nên không dùng được nữa; vẫn tắt tới PR 13.
 
 **Lab L4:** thêm 1 backend → thêm 1 backend và 1 frontend trong lúc gửi request → chạy lại cùng số máy (không đổi gì) → `check_load` khi rảnh (không tạo gì) → làm hỏng bước cài để xem `cleanup`. Bớt máy cần `04` mới, nên giữ các máy đã thêm tới PR 12 hoặc dựng lại.
 
