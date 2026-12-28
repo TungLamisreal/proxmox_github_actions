@@ -41,10 +41,16 @@ def test_load_balancer_reaches_every_pool_machine(size):
     assert upstream(config, "meow_frontend") == [f"192.168.150.{171 + index}:80" for index in range(size)]
 
 
-@pytest.mark.parametrize("size", [3, 5])
-def test_frontend_proxies_to_every_backend(size):
-    config = render("frontend/templates/default.conf.j2", size)
-    assert upstream(config, "backend_cluster") == [f"192.168.150.{101 + index}:5000" for index in range(size)]
+def test_only_the_load_balancers_keep_a_list_of_backends():
+    listing = [path.parents[1].name for path in ROLES.glob("*/templates/*.j2") if "groups['backends']" in path.read_text(encoding="utf-8")]
+    assert listing == ["loadbalancer"]
+
+
+def test_new_machines_reach_prometheus_without_installing_grafana():
+    parts = {task["ansible.builtin.import_tasks"]: task.get("tags") for task in load(ROLES / "observer/tasks/main.yml")}
+    assert parts == {"prometheus.yml": ["prometheus"], "grafana.yml": None}
+    exporter, observer = load(ANSIBLE / "playbooks/deploy/monitoring.yml")
+    assert (exporter["tags"], "tags" in observer) == (["prometheus"], False)
 
 
 def change_traffic(config, machine, traffic):
@@ -83,6 +89,12 @@ def test_release_stops_traffic_before_and_returns_it_after_the_replacement(play,
     before, after = release["pre_tasks"][-1], release["post_tasks"]
     assert before["vars"] == {"loadbalancer_traffic": "stop"} and release["roles"] == [pool]
     assert [task["vars"] for task in after] == [{"loadbalancer_traffic": "start"}]
+
+
+@pytest.mark.parametrize("pool", ["backend", "frontend"])
+def test_broken_application_is_reported_within_a_minute(pool):
+    checks = [task for task in load(ROLES / f"{pool}/tasks/verify.yml") if "ansible.builtin.uri" in task]
+    assert checks and all(task["retries"] * (task["ansible.builtin.uri"]["timeout"] + task["delay"]) <= 60 for task in checks)
 
 
 def test_keepalived_uses_the_priority_from_the_inventory():
@@ -138,7 +150,8 @@ def test_role_variables_start_with_the_role_name():
     for role in ROLES.iterdir():
         defaults = role / "defaults/main.yml"
         names = list(load(defaults)) if defaults.exists() else []
-        names += re.findall(r"^\s*register: (\w+)", (role / "tasks/main.yml").read_text(encoding="utf-8"), re.M)
+        for tasks in (role / "tasks").glob("*.yml"):
+            names += re.findall(r"^\s*register: (\w+)", tasks.read_text(encoding="utf-8"), re.M)
         assert [name for name in names if not name.startswith(f"{role.name}_")] == []
 
 

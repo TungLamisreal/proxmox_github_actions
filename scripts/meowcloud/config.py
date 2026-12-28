@@ -4,6 +4,8 @@ from pathlib import Path
 DEFAULT_PATH = Path(__file__).resolve().parents[2] / "config" / "cluster.json"
 FIXED_GROUPS = ("observer", "tunnel", "loadbalancer", "database")
 POOLS = ("backend", "frontend")
+SCALING_LIMITS = ("target_cpu_percent", "scale_out_cpu_percent", "scale_out_seconds", "max_new_machines",
+                  "node_reserve_mb", "node_max_cpu_percent")
 ETCD_MEMBERS = {"observer": ("observer", 0), "db-01": ("database", 0), "db-02": ("database", 1)}
 
 
@@ -62,6 +64,8 @@ def _validate(cluster):
             cluster[section][name]
     if not cluster["nodes"]:
         raise ConfigError("nodes is empty")
+    if min(cluster["scaling"][name] for name in SCALING_LIMITS) < 1:
+        raise ConfigError("Every value in scaling must be positive")
     network = cluster["network"]
     vmids = {}
     addresses = {network[name]: name for name in ("gateway", "pve_api", "vip")}
@@ -69,8 +73,8 @@ def _validate(cluster):
     for group in FIXED_GROUPS + POOLS:
         values = cluster["groups"][group]
         size = values["max"] if group in POOLS else values["count"]
-        if group in POOLS and min(values["cores"], values["memory_mb"]) < 1:
-            raise ConfigError(f"{group}: cores and memory_mb must be positive")
+        if group in POOLS and min(values["cores"], values["memory_mb"], values["memory_request_mb"]) < 1:
+            raise ConfigError(f"{group}: cores, memory_mb and memory_request_mb must be positive")
         if group in POOLS and not 1 <= values["baseline"] <= size:
             raise ConfigError(f"{group}: baseline must be between 1 and max")
         if not 1 <= values["first_host"] <= values["first_host"] + size - 1 <= 254:

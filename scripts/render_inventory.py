@@ -2,20 +2,10 @@
 import argparse
 from pathlib import Path
 
-from meowcloud.config import POOLS, baseline_capacity, load_cluster
+from meowcloud.capacity import checked_counts
+from meowcloud.config import baseline_capacity, load_cluster
 from meowcloud.inventory import render
 from meowcloud.state import StateError, read_json
-
-
-def checked_counts(capacity, path, cluster):
-    counts = {}
-    for pool in POOLS:
-        count = capacity.get(f"{pool}_count")
-        limits = cluster["groups"][pool]
-        if type(count) is not int or not limits["baseline"] <= count <= limits["max"]:
-            raise StateError(f"{path}: {pool}_count must be {limits['baseline']} to {limits['max']}, got {count!r}")
-        counts[pool] = count
-    return counts
 
 
 def main():

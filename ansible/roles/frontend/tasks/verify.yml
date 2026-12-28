@@ -1,6 +1,7 @@
 - name: Health-check actual Frontend UI (official Nginx baseline or MeowCloud CRUD)
   ansible.builtin.uri:
     url: http://127.0.0.1:80/
+    timeout: 5
     status_code: 200
     return_content: true
   register: frontend_health
@@ -14,6 +15,7 @@
 - name: Verify pinned Frontend application version
   ansible.builtin.uri:
     url: http://127.0.0.1:80/version.json
+    timeout: 5
     return_content: true
     status_code: 200
   register: frontend_version_check

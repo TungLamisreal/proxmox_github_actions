@@ -28,12 +28,11 @@
     - /opt/meow-frontend/html
     - /opt/meow-frontend/conf
 
-- name: Deploy Nginx Reverse Proxy Configuration (Dynamic Upstream + Gzip CPU Load)
-  ansible.builtin.template:
-    src: default.conf.j2
+- name: Install the Nginx configuration
+  ansible.builtin.copy:
+    src: default.conf
     dest: /opt/meow-frontend/conf/default.conf
     mode: '0644'
-  register: frontend_config
 
 - name: Run Frontend Nginx Container (Instant Start from Pre-baked Image)
   community.docker.docker_container:
@@ -46,13 +45,6 @@
       - "80:80"
     volumes:
       - /opt/meow-frontend/conf/default.conf:/etc/nginx/conf.d/default.conf:ro
-  register: frontend_container
-
-- name: Zero-Downtime Reload Nginx inside container when upstream changes
-  ansible.builtin.command: docker exec meow-frontend-app nginx -s reload
-  when:
-    - frontend_config.changed
-    - not frontend_container.changed
 
 - name: Require Docker publishing host port 80
   ansible.builtin.command: docker port meow-frontend-app 80/tcp
