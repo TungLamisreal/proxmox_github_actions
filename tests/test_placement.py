@@ -38,6 +38,13 @@ def test_a_stopped_database_still_needs_its_memory():
     assert measured["node1"]["free_mb"] == 952
 
 
+def test_stopped_containers_keep_their_place_on_the_node():
+    guests = [guest(152, "node1", status="stopped", mem=0), guest(131, "node1", mem=0, maxmem=512, status="stopped"),
+              guest(151, "node2"), guest(800, "node2", mem=0, status="stopped")]
+    measured = measure(guests, {name: [3000] for name in CLUSTER["nodes"]})
+    assert {name: node["free_mb"] for name, node in measured.items()} == {"node1": 1976, "node2": 3000, "node3": 3000}
+
+
 def test_the_lowest_recent_memory_and_the_average_cpu_are_used():
     measured = measure([guest(154, "node2")], {name: [9000, 3000, 2500, 2900, 2800, 2700] for name in CLUSTER["nodes"]}, cpu=0.4)
     assert measured["node2"] == {"free_mb": 2500, "cpu_percent": pytest.approx(40), "added_machines": 1}

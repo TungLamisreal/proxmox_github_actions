@@ -53,6 +53,16 @@ def test_requests_arrive_only_after_the_application_was_checked():
     assert install < measure < send
 
 
+def test_a_stopped_machine_does_not_prevent_new_ones():
+    playbooks = [step["run"] for job in ("create", "configure", "verify") for step in JOBS[job]["steps"]
+                 if step.get("run", "").startswith("ansible-playbook")]
+    assert len(playbooks) == 7
+    assert [command for command in playbooks if "--limit" not in command] == [
+        'ansible-playbook playbooks/checks/pools.yml -e "pools_machines=$HOSTS"']
+    limits = {command.split("--limit ")[1].strip('"') for command in playbooks if "--limit" in command}
+    assert limits == {"databases,monitoring", "loadbalancers", "$HOSTS", "$HOSTS,monitoring", "$HOSTS,loadbalancers"}
+
+
 def test_capacity_is_recorded_only_after_every_check():
     writers = [job for job in JOBS for index in steps(job, 'mv "$CAPACITY.new" "$CAPACITY"')]
     assert writers == ["verify"]

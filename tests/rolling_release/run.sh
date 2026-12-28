@@ -180,3 +180,10 @@ play checks/release
 check
 require_no_failed_request scaling
 echo "OK: two machines were added and removed without a failed request"
+
+docker stop "${backends[1]}" >/dev/null
+play checks/pools --limit loadbalancers -e pools_machines=backend-01,frontend-02
+if play checks/pools --limit loadbalancers; then
+  echo "::error::A stopped backend was not reported" && exit 1
+fi
+echo "OK: a stopped machine fails the full check, but not the check of the other machines"

@@ -1,6 +1,6 @@
 import time
 
-from meowcloud.config import elastic_vmids, lab_vmids
+from meowcloud.config import POOLS, elastic_vmids, lab_vmids, vmid
 
 MIB = 1024 ** 2
 SAMPLES = 5
@@ -11,11 +11,21 @@ class PlacementError(RuntimeError):
     pass
 
 
-def memory_a_vm_can_still_take(guests, cluster):
-    return sum(
-        max(0, guest["maxmem"] - guest["mem"]) for guest in guests
-        if guest["type"] == "qemu" and (guest["status"] == "running" or guest["vmid"] in lab_vmids(cluster))
-    )
+def memory_requests(cluster):
+    return {
+        vmid(cluster, pool, index): cluster["groups"][pool]["memory_request_mb"] * MIB
+        for pool in POOLS for index in range(cluster["groups"][pool]["max"])
+    }
+
+
+def memory_not_yet_taken(guest, cluster):
+    if guest["status"] != "running" and guest["vmid"] not in lab_vmids(cluster):
+        return 0
+    if guest["type"] == "qemu":
+        return max(0, guest["maxmem"] - guest["mem"])
+    if guest["status"] == "running":
+        return 0
+    return memory_requests(cluster).get(guest["vmid"], guest["maxmem"])
 
 
 def measure_nodes(cluster, guests, online_nodes, get):
@@ -33,7 +43,7 @@ def measure_nodes(cluster, guests, online_nodes, get):
         local = [guest for guest in guests if guest["node"] == name and not guest.get("template")]
         available = min(sample["memavailable"] for sample in samples)
         nodes[name] = {
-            "free_mb": int((available - memory_a_vm_can_still_take(local, cluster)) / MIB),
+            "free_mb": int((available - sum(memory_not_yet_taken(guest, cluster) for guest in local)) / MIB),
             "cpu_percent": 100 * sum(sample["cpu"] for sample in samples) / len(samples),
             "added_machines": sum(guest["vmid"] in elastic_vmids(cluster) for guest in local),
         }

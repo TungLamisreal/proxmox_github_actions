@@ -34,12 +34,16 @@ def machines_needed(used_cores, limits, scaling):
 def scale_out_target(cluster, pool, count, query):
     limits, scaling = cluster["groups"][pool], cluster["scaling"]
     job = f'job="lxc_{pool}s"'
-    measured = query(f"count(up{{{job}}} == 1)")
-    if measured != count:
-        raise LoadError(f"{pool}: {measured:g} of {count} machines report their CPU")
+    running = int(query(f"count(up{{{job}}} == 1)"))
+    if not 1 <= running <= count:
+        raise LoadError(f"{pool}: {running} machines report their CPU, but {count} are recorded")
+    stopped = count - running
     used = f"sum(rate(meowcloud_lxc_cpu_usage_seconds_total{{{job}}}[1m]))"
     lowest = query(f"min_over_time(({used})[{scaling['scale_out_seconds']}s:15s])")
-    cpu_percent = 100 * lowest / (count * limits["cores"])
-    target = machines_needed(lowest, limits, scaling) if cpu_percent > scaling["scale_out_cpu_percent"] else count
-    print(f"{pool}: CPU was at least {cpu_percent:.0f}% for {scaling['scale_out_seconds']} s on {count} machines, {max(count, target)} needed")
-    return max(count, target)
+    cpu_percent = 100 * lowest / (running * limits["cores"])
+    target = count
+    if cpu_percent > scaling["scale_out_cpu_percent"]:
+        target = max(count, min(limits["max"], machines_needed(lowest, limits, scaling) + stopped))
+    print(f"{pool}: {running} of {count} machines run, their CPU was at least {cpu_percent:.0f}% "
+          f"for {scaling['scale_out_seconds']} s, {target} machines needed in total")
+    return target
