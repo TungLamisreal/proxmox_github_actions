@@ -13,6 +13,7 @@ defaults
 
 listen postgres_primary
     bind 0.0.0.0:5432
+    tcp-request connection reject if { nbsrv(postgres_primary) gt 1 }
     option httpchk GET /primary
     http-check expect status 200
     default-server inter 2s fall 2 rise 2 on-marked-down shutdown-sessions

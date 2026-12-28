@@ -500,6 +500,7 @@ Lần chạy 01 cuối cũng áp dụng PR 64: Prometheus đọc `node_exporter`
 
 - Cách đo: từ backend-01, mở kết nối PostgreSQL qua VIP mỗi 0,2 giây. Trên db-02 đã thử tạo bảng và ghi một dòng rồi `ROLLBACK`.
 - HAProxy cần hai lần kiểm tra đạt, cách nhau 2 giây, mới chuyển sang db-02; đây là phần lớn thời gian gián đoạn.
+- HAProxy vừa bật coi mọi DB là dùng được cho tới lần kiểm tra đầu tiên, nên có lúc gửi lệnh ghi sang DB chỉ đọc (CI của PR 68 gặp ngày 2026-12-28, lệnh bị từ chối, không mất dữ liệu). Từ đó cấu hình từ chối kết nối khi thấy hơn một máy chính. Khoảng 2 giây đầu khách vẫn có thể bị từ chối kết nối.
 - Sau lần thử, db-02 là máy chính, timeline 2.
 
 **Tắt đột ngột trên máy thật, ngày 2026-12-27, `docker kill` trên db-02 khi nó là máy chính**

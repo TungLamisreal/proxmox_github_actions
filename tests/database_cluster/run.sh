@@ -94,6 +94,19 @@ docker run --detach --name haproxy --network "$network" --ip "$proxy" \
   --volume "$work/$proxy/haproxy:/etc/haproxy:ro" database-tools haproxy -db -f /etc/haproxy/haproxy.cfg >/dev/null
 wait_for "HAProxy reaches the primary" 30 sql "SELECT 1"
 
+docker restart --time 2 haproxy >/dev/null
+for _ in {1..40}; do
+  docker exec -e PGPASSWORD=test-superuser -e PGCONNECT_TIMEOUT=2 "patroni-$db2" \
+    psql -h "$proxy" -U postgres -XAtqc "SELECT pg_is_in_recovery()" 2>/dev/null || echo rejected
+  sleep 0.1
+done > "$work/answers"
+echo "Answers after HAProxy restarted: $(sort "$work/answers" | uniq -c | xargs)"
+if grep -qx t "$work/answers"; then
+  echo "::error::HAProxy sent a request to the replica" && exit 1
+fi
+test "$(tail -n 1 "$work/answers")" = f
+echo "OK: a restarted HAProxy never sends a request to the replica"
+
 python3 "$repository/scripts/app_database.py" create --state "$work/meowcrud.json"
 password_before="$(jq -er .db_password "$work/meowcrud.json")"
 python3 "$repository/scripts/app_database.py" create --state "$work/meowcrud.json"
