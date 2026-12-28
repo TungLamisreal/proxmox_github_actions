@@ -790,6 +790,18 @@ Các nhóm luật và danh sách IP của firewall được tạo tay trên Prox
 
 **Lab L4:** thêm 1 backend → thêm 1 backend và 1 frontend trong lúc gửi request → chạy lại cùng số máy (không đổi gì) → `check_load` khi rảnh (không tạo gì) → làm hỏng bước cài để xem `cleanup`. Bớt máy cần `04` mới, nên giữ các máy đã thêm tới PR 12 hoặc dựng lại.
 
+**Kết quả lab ngày 2026-12-28 (giờ UTC)**
+
+| Việc | Run | Kết quả |
+|---|---|---|
+| Bật lại cả cụm sau khi tắt hết | | Tự lên đủ: Ceph `HEALTH_OK`, db-01 là máy chính, app trả lời qua VIP, không sửa tay |
+| 06 `deploy` để cập nhật HAProxy | 52275604799 | Xanh. 147 request API lỗi trong khoảng 5 giây, xem dưới |
+| 03 với `backend: 4` | 52276979777 | Xanh, 3 phút 10 giây. backend-04 ở node1, nhận khách sau 2 phút 18 giây. 7.913 request đọc, 0 lỗi |
+
+Chưa thử: chạy lại cùng số máy, `check_load`, thêm máy khi có máy tắt, `cleanup`.
+
+**Database ngắt 1 giây làm cả API lỗi 5 giây:** HAProxy nạp lại cấu hình nên từ chối kết nối 1 giây. Backend trả 503 "Database chưa sẵn sàng". Nginx coi 503 là máy hỏng, thử lần lượt cả 3 backend rồi loại hết trong 5 giây, nên cả `/api/version` cũng lỗi 502. Sửa: với `/api/`, Nginx không còn coi 503 là máy hỏng. Lỗi kết nối, quá giờ, 500, 502 và 504 vẫn như cũ. Đánh đổi: nếu chỉ một backend mất kết nối database thì request vào máy đó nhận 503 thay vì được chuyển sang máy khác; các bước kiểm tra khi deploy bắt trường hợp này.
+
 **Tốc độ:** bản cũ mất 137 đến 446 giây (31/10 đến 9/11), trong đó Terraform chỉ 25 đến 41 giây; phần còn lại là chạy playbook lên cả máy cũ. Mục tiêu khoảng 2 phút.
 
 ### PR 12: Workflow 04
