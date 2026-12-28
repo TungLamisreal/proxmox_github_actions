@@ -41,9 +41,21 @@ def test_scale_out_uses_the_lowest_load_so_that_a_short_peak_is_ignored():
     assert asked[1] == ('min_over_time((sum(rate(meowcloud_lxc_cpu_usage_seconds_total{job="lxc_frontends"}[1m])))[60s:15s])')
 
 
-def test_a_machine_without_measurements_stops_the_decision():
-    with pytest.raises(scaling.LoadError, match="2 of 3"):
-        scaling.scale_out_target(CLUSTER, "backend", 3, load(6, 2))
+@pytest.mark.parametrize("count, running, lowest, target", [
+    (3, 2, 3.8, 5),
+    (3, 2, 2.8, 4),
+    (3, 1, 1.9, 5),
+    (3, 2, 2.0, 3),
+    (5, 4, 7.9, 5),
+])
+def test_stopped_machines_are_replaced_only_when_the_running_ones_are_busy(count, running, lowest, target):
+    assert scaling.scale_out_target(CLUSTER, "backend", count, load(lowest, running)) == target
+
+
+@pytest.mark.parametrize("running", [0, 4])
+def test_an_impossible_number_of_running_machines_stops_the_decision(running):
+    with pytest.raises(scaling.LoadError, match=f"{running} machines report"):
+        scaling.scale_out_target(CLUSTER, "backend", 3, load(6, running))
 
 
 @pytest.mark.parametrize("answer", [b"not json", b"{}", b'{"data": {"result": []}}', b'{"data": {"result": [{"value": [0, "NaN"]}]}}'])
