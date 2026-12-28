@@ -67,6 +67,7 @@ balanced() { docker exec "$1" grep -cE "server ($(IFS='|'; echo "${added[*]}")):
 release() { jq -nc --arg tag "$1" '{backend_image: "ghcr.io/test/backend:\($tag)", frontend_image: "ghcr.io/test/frontend:\($tag)", version: $tag}'; }
 containers() { for machine in "${machines[@]}"; do docker exec "$machine" docker ps --quiet --no-trunc; done; }
 stopped() { docker exec "$1" grep -cE ' down;$' /etc/nginx/conf.d/loadbalancer.conf || true; }
+answers() { for _ in {1..30}; do curl --silent --output /dev/null --write-out '%{http_code}\n' "http://192.168.150.100$1"; done | sort | uniq -c | xargs; }
 check() { python3 "$repository/scripts/check_release.py"; }
 
 start_load() {
@@ -180,6 +181,15 @@ play checks/release
 check
 require_no_failed_request scaling
 echo "OK: two machines were added and removed without a failed request"
+
+docker exec "$database" psql -U postgres -qc "ALTER DATABASE app ALLOW_CONNECTIONS false"
+with_database="$(answers /api/db-health)" without_database="$(answers /api/version)"
+docker exec "$database" psql -U postgres -qc "ALTER DATABASE app ALLOW_CONNECTIONS true"
+echo "Database closed: /api/db-health answered $with_database, /api/version answered $without_database"
+test "$with_database" = "30 503"
+test "$without_database" = "30 200"
+check
+echo "OK: without a database, only the requests that need it fail"
 
 docker stop "${backends[1]}" >/dev/null
 play checks/pools --limit loadbalancers -e pools_machines=backend-01,frontend-02
