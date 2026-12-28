@@ -1,27 +1,30 @@
 ---
-- name: Check that both load balancers reach every machine
+- name: Check that both load balancers reach the machines
   hosts: loadbalancers
   become: true
   gather_facts: false
+  vars:
+    pools_checked: "{{ pools_machines.split(',') if pools_machines is defined else groups.backends + groups.frontends }}"
   tasks:
-    - name: Request every backend and frontend directly
+    - name: Request every machine directly
       ansible.builtin.uri:
         url: "http://{{ hostvars[item].ansible_host }}:{{ '5000/health' if item in groups.backends else '80/' }}"
         timeout: 5
-      loop: "{{ groups.backends + groups.frontends }}"
+      loop: "{{ pools_checked }}"
       register: pools_answer
       retries: 5
       delay: 2
       until: pools_answer.status == 200
 
-- name: Check that Prometheus measures every machine
+- name: Check that Prometheus measures the machines
   hosts: monitoring
   become: true
   gather_facts: false
   vars:
-    pools_query: sum(up{job=~"lxc_backends|lxc_frontends"})
+    pools_checked: "{{ pools_machines.split(',') if pools_machines is defined else groups.backends + groups.frontends }}"
+    pools_query: sum(up{job=~"lxc_backends|lxc_frontends",machine=~"{{ pools_checked | join('|') }}"})
   tasks:
-    - name: Compare the measured machines with the inventory
+    - name: Require a measurement of every machine
       ansible.builtin.uri:
         url: "http://127.0.0.1:9090/api/v1/query?query={{ pools_query | urlencode }}"
       register: pools_measured
@@ -29,4 +32,4 @@
       delay: 2
       until: >-
         pools_measured.json.data.result | default([]) | map(attribute='value') | map('last') | map('int') | list
-        == [groups.backends | length + groups.frontends | length]
+        == [pools_checked | length]
