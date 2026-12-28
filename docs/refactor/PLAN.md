@@ -889,6 +889,9 @@ Làm sau PR 17, khi mọi luồng chính đã chạy thật. Không chặn các 
 - Database không tự sửa bằng luồng này: Patroni đã tự chuyển máy chính, phần còn lại dừng và báo người.
 - Ổ đĩa sắp đầy chỉ báo, không tự xóa dữ liệu.
 - Có giới hạn số lần và không sửa nhiều máy cùng lúc: node mất mạng làm nhiều máy cùng báo chết, và ba node dùng chung một SSD.
+- **Thứ tự với scale (dự kiến):** có workflow đang chạy hoặc chờ thì đứng yên → có máy chết thì dựng lại → thiếu máy thì thêm → dư máy thì bớt. Mỗi vòng chỉ làm một việc, để Healing và `03` không cùng bù cho một máy.
+- Công thức số máy giữ nguyên: phần cộng bù tự về 0 khi không còn máy tắt, và vẫn cần khi dựng lại nhiều lần không được.
+- Chưa chốt: máy không trả lời bao lâu thì tính là chết.
 
 ## Merge cuối
 
