@@ -81,7 +81,7 @@
 | Database | 9 | **Workflow 06** → lab L2 | Xong (PR 62, 63) |
 | Ứng dụng | 10 | **Workflow 05** → lab L3 | Xong (PR 65) |
 | Autoscale | 11 | **Workflow 03** | Xong, đã chạy thật |
-| | 12 | **Workflow 04** → lab L4 | Chưa làm |
+| | 12 | **Workflow 04** → lab L4 | Đang làm |
 | | 13 | **Webhook** → lab L5 | Chưa làm |
 | Hoàn thiện | 14 | Keepalived theo dõi HAProxy | Chưa làm |
 | | 15 | **Workflow 00** | Chưa làm |
@@ -818,10 +818,59 @@ Chưa thử: `check_load` khi tải cao (PR 13).
 ### PR 12: Workflow 04
 
 **Lý do:** vấn đề 4 và 5 trong DESIGN.md.
-**File:** viết lại `04`, `scale_in_node.py`.
-**Input:** `backend` và `frontend` là số máy đích, `check_load` như `03`.
-**Đổi hành vi:** chạy từ checkout thay vì copy code sang `/opt`; rút máy bằng `traffic.yml` của PR 10; có `timeout-minutes`; ghi capacity ngay sau khi xóa máy thành công.
-**Test:** từ chối khi đang ở mức 3 máy; LB lỗi thì khôi phục LB theo capacity cũ; destroy lỗi thì dừng và giữ capacity; tải tăng lại trước khi xóa thì không xóa.
+**Trạng thái:** luồng được chốt ngày 2026-12-30.
+
+```
+check ──→ drain ──→ delete ──→ clean ──→ summary
+            │          │
+            │          ├─ lỗi khi CHƯA xóa gì ─→ restore ─→ summary (đỏ)
+            │          └─ lỗi khi ĐÃ bắt đầu xóa ─→ thử lại một lần ─→ vẫn lỗi: dừng, chờ người (đỏ)
+            └─ lỗi ─→ restore ─→ summary (đỏ)
+```
+
+| Job | Việc làm | Output / điều kiện xong |
+|---|---|---|
+| `check` | So sánh file với Proxmox, chọn các máy số lớn nhất, kiểm tra các máy ở lại. Không đổi gì | Tên và VMID các máy phải bớt, tổng số máy mới |
+| `drain` | Từng máy: Nginx trên các LB ngừng gửi request mới, đợi request đang dở xong; sau đó hỏi app qua VIP | VIP trả lời đúng |
+| `delete` | Terraform xóa đúng danh sách VMID, rồi ghi số máy ngay | File ghi số mới |
+| `clean` | Cập nhật Nginx và Prometheus theo file, kiểm tra cả cụm | Mọi máy còn lại đạt |
+| `restore` | Đưa máy vừa rút trở lại Nginx theo file, hỏi lại VIP | Workflow vẫn đỏ |
+
+**Input:** `backend` và `frontend` là tổng số máy muốn có, để trống là giữ nguyên; `check_load` như `03`. Không xuống dưới `baseline`, bấm tay được bớt nhiều máy một lần.
+
+**Bấm tay và tự động khác nhau ở đâu**
+
+| | Bấm tay | `check_load` |
+|---|---|---|
+| Các máy ở lại phải khỏe | Có | Có |
+| Database phải khỏe | Không | Có, vì request lỗi làm CPU trông như đang rảnh |
+| Tải cao nhất trong 10 phút qua phải đủ thấp | Không | Có; chưa đủ 10 phút số liệu hoặc có máy đang tắt thì không bớt |
+
+Vì vậy `check_release.py` có thêm `--without-database`, bỏ `/api/db-health` và `/api/stats`. Không đo lại CPU sau khi rút máy: chỉ kéo dài lần chạy.
+
+**So sánh file với Proxmox**, hàm dùng chung `require_recorded_machines()`:
+
+| Kết quả | Nghĩa | `04` | `03` |
+|---|---|---|---|
+| Khớp | Bình thường (máy đang tắt vẫn có tên trên Proxmox) | Chạy | Chạy |
+| Proxmox thiếu máy | `04` xóa dở, hoặc có người xóa tay | Máy thiếu nằm trong số phải bớt thì làm tiếp, không thì từ chối | Từ chối |
+| Proxmox thừa máy | `03` tạo dở | Từ chối | Từ chối |
+
+Phép so sánh chỉ phát hiện, không tự sửa file: máy có trên Proxmox chưa chắc đã cài xong. Nó không thay healthcheck và cổng kiểm tra plan.
+
+**Xóa dở dang:** Terraform không hứa thứ tự xóa, nên file chỉ được ghi một lần khi đã xóa hết. Nếu lỗi, `delete` hỏi lại Proxmox, lập plan mới cho các máy còn sót, qua cổng `scale-in` lần nữa và thử đúng một lần. Vẫn lỗi thì dừng; **bấm lại `04` với cùng số trước khi chạy workflow khác**, log in sẵn các con số. `clean` chạy cả khi không còn máy nào để xóa, nên bấm lại cũng dọn nốt Nginx và Prometheus.
+
+`restore` so sánh file với Proxmox trước tiên. Có máy đã mất thì dừng, vì nối lại sẽ đưa máy không tồn tại vào Nginx.
+
+**File**
+
+| Tạo | Sửa | Xóa |
+|---|---|---|
+| `scripts/plan_scale_in.py`, `scripts/check_machines.py`, `scripts/record_capacity.py` | Viết lại `04`; `capacity.py`, `scaling.py`, `check_release.py`; `scale_in_seconds` trong `cluster.json`; `03` dùng chung phép so sánh và lệnh ghi số máy | `scale_in_node.py`, `verify_tfplan.py`, `02-setup-lb.yml`, `03-setup-backend.yml`, `04-setup-frontend.yml` |
+
+**Test:** từ chối khi xin dưới `baseline` hoặc nhiều hơn số đang có; máy ở lại hỏng thì chưa rút gì; rút lỗi thì nối lại; xóa lỗi thì thử lại một lần rồi dừng; bấm trùng không xóa thêm; hai hướng lệch giữa file và Proxmox; tải cao, thiếu số liệu hoặc có máy tắt thì vòng lặp không bớt.
+
+**Ngay sau PR 12, một PR nhỏ:** `05` gọi phép so sánh ở bước đầu, để từ chối sớm thay vì deploy nửa chừng rồi đỏ. Tách riêng vì đổi hành vi của `05`. `06` chưa cần, vì không thay đổi backend và frontend.
 
 ### PR 13: Vòng lặp autoscale thay webhook
 

@@ -182,8 +182,8 @@ README.md
                          └─ lỗi ─→ rollback ─┘
 03: create → configure → verify → summary
               └── lỗi sau apply ──→ cleanup ─┘
-04: admit → drain → destroy → verify → summary
-               └ lỗi trước destroy → restore ─┘
+04: check → drain → delete → clean → summary
+            └──────┴─ lỗi khi chưa xóa gì → restore ─┘
 00: build → verify-templates → summary
 ```
 
@@ -223,6 +223,10 @@ Sau 01, `/` là trang mặc định của Nginx. Giao diện MeowCloud chỉ có
 | 03 create | LXC mới | Apply dở dang | `attempted` và không `applied` | Fail-closed; lần sau dừng vì máy đã có trên Proxmox mà chưa ghi vào capacity | Thủ công |
 | 03 configure, verify | LXC mới, upstream LB, target Prometheus | Cài đặt lỗi, máy không khỏe | Healthcheck 3 lớp | Bù trừ: lưu chẩn đoán, gỡ khỏi LB và Prometheus, xóa đúng VMID vừa tạo, kiểm tra pool cũ | Tự động |
 | 03 cleanup | Như trên | Plan xóa sai máy | Gate so danh sách VMID chính xác | Fail-closed | Thủ công |
-| 04 drain | Upstream LB | LB lỗi | `nginx -t`, probe VIP | Rollback cấu hình LB theo capacity cũ | Tự động |
-| 04 destroy | Một LXC | Destroy lỗi | State, API Proxmox | Fail-closed | Thủ công |
+| 04 check | Không | Số máy không hợp lệ, file lệch với Proxmox, máy ở lại hỏng, thiếu số liệu tải | `plan_scale_in.py`, healthcheck từng máy | Fail-closed, chưa đổi gì | Thủ công |
+| 04 drain | Upstream LB | LB lỗi, request không xong, VIP không trả lời | `nginx -t`, đếm kết nối, hỏi VIP | Rollback Nginx theo capacity đã ghi (`restore`) | Tự động |
+| 04 delete, chưa xóa | Không | Plan đổi khác danh sách | Gate so danh sách VMID chính xác, `attempted=false` | Rollback Nginx (`restore`) | Tự động |
+| 04 delete, đã bắt đầu | LXC, file capacity | Xóa dở dang | `attempted` và không `applied` | Retry một lần với các máy còn sót; vẫn lỗi thì fail-closed, giữ state và capacity cũ | Tự động, rồi thủ công: bấm lại 04 cùng số |
+| 04 clean | Nginx, target Prometheus | Playbook lỗi, máy ở lại hỏng | Kiểm tra cả cụm và VIP | Fail-closed, không tạo lại máy | Thủ công: bấm lại 04 cùng số |
+| 04 restore | Upstream LB | LB vẫn lỗi | Kiểm tra LB và VIP | Fail-closed | Thủ công |
 | 00 build | Template Proxmox | Packer lỗi | Exit code, marker template | Fail-closed, không xóa template đang dùng | Thủ công |
