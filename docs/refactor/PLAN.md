@@ -797,8 +797,13 @@ Các nhóm luật và danh sách IP của firewall được tạo tay trên Prox
 | Bật lại cả cụm sau khi tắt hết | | Tự lên đủ: Ceph `HEALTH_OK`, db-01 là máy chính, app trả lời qua VIP, không sửa tay |
 | 06 `deploy` để cập nhật HAProxy | 52275604799 | Xanh. 147 request API lỗi trong khoảng 5 giây, xem dưới |
 | 03 với `backend: 4` | 52276979777 | Xanh, 3 phút 10 giây. backend-04 ở node1, nhận khách sau 2 phút 18 giây. 7.913 request đọc, 0 lỗi |
+| 03 với `backend: 4` lần hai, ngày 29/12 | 52526984360 | Xanh, 42 giây, không đổi gì |
+| 03 với `backend: 5` và `check_load` lúc rảnh | 52528107470 | Xanh. Đo được 4 trên 4 máy, CPU 0%, không tạo gì |
+| 03 với `frontend: 4` | 52529281952 | Xanh, 3 phút 12 giây. frontend-04 ở node3. 8.098 request đọc, 0 lỗi. Hai LB đã có bản sửa 503 |
 
-Chưa thử: chạy lại cùng số máy, `check_load`, thêm máy khi có máy tắt, `cleanup`.
+Chưa thử: `check_load` khi tải cao (PR 13), thêm máy khi có máy tắt, `cleanup`.
+
+**Kiểm tra hết rồi mới nhận khách:** trước đây danh tính, dịch vụ lạ, đường từ LB và Prometheus chỉ được kiểm tra sau khi máy mới đã nhận khách, và không bước nào hỏi database qua riêng máy mới. Nay tất cả nằm trong `configure`, trước bước nối Nginx; `checks/pools.yml` gọi `/db-health` của từng backend. Sau khi nối chỉ còn kiểm tra LB và VIP.
 
 **Database ngắt 1 giây làm cả API lỗi 5 giây:** HAProxy nạp lại cấu hình nên từ chối kết nối 1 giây. Backend trả 503 "Database chưa sẵn sàng". Nginx coi 503 là máy hỏng, thử lần lượt cả 3 backend rồi loại hết trong 5 giây, nên cả `/api/version` cũng lỗi 502. Sửa: với `/api/`, Nginx không còn coi 503 là máy hỏng. Lỗi kết nối, quá giờ, 500, 502 và 504 vẫn như cũ. Đánh đổi: nếu chỉ một backend mất kết nối database thì request vào máy đó nhận 503 thay vì được chuyển sang máy khác; các bước kiểm tra khi deploy bắt trường hợp này.
 
