@@ -129,3 +129,35 @@ run "no_machine_starts_with_its_node" {
     error_message = "Machines starting together would overload the shared disk"
   }
 }
+
+run "five_machines_exist" {
+  command = apply
+
+  module {
+    source = "../modules/app-pool"
+  }
+}
+
+run "removing_machines_changes_nothing_on_the_ones_that_stay" {
+  command = plan
+
+  module {
+    source = "../modules/app-pool"
+  }
+
+  variables {
+    machine_count = 3
+    node_map      = {}
+    template      = { node_name = "unused", vm_id = 100 }
+  }
+
+  assert {
+    condition     = proxmox_virtual_environment_container.machine[*].vm_id == [151, 152, 153]
+    error_message = "The machines with the highest numbers must be removed"
+  }
+
+  assert {
+    condition     = alltrue([for machine in proxmox_virtual_environment_container.machine : machine.clone[0].vm_id == 9101])
+    error_message = "The template must not matter for existing machines"
+  }
+}

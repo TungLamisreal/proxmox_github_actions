@@ -25,6 +25,7 @@
     "target_cpu_percent": 60,
     "scale_out_cpu_percent": 66,
     "scale_out_seconds": 60,
+    "scale_in_seconds": 600,
     "max_new_machines": 2,
     "node_reserve_mb": 768,
     "node_max_cpu_percent": 80

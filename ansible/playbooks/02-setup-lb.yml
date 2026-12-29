@@ -1,7 +1,0 @@
----
-- name: Configure the load balancers
-  hosts: loadbalancers
-  become: true
-  gather_facts: false
-  roles:
-    - loadbalancer

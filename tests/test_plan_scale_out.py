@@ -3,7 +3,7 @@ import json
 import pytest
 
 import plan_scale_out
-from meowcloud.config import baseline_capacity, load_cluster
+from meowcloud.config import POOLS, baseline_capacity, load_cluster, vmid
 from meowcloud.runner import CREDENTIALS
 from meowcloud.scaling import LoadError
 
@@ -11,12 +11,17 @@ CLUSTER = load_cluster()
 TEMPLATE = {"vmid": 9101, "node": "node2"}
 
 
-def run(monkeypatch, tmp_path, *arguments, capacity=None, needed=None, existing=()):
+def machines(capacity):
+    return {vmid(CLUSTER, pool, index) for pool in POOLS for index in range(capacity.get(f"{pool}_count", 0))}
+
+
+def run(monkeypatch, tmp_path, *arguments, capacity=None, needed=None, extra=(), gone=()):
     recorded, output, github_output = (tmp_path / name for name in ("recorded.json", "proposed.json", "github"))
-    recorded.write_text(json.dumps(capacity or baseline_capacity(CLUSTER)))
+    capacity = capacity or baseline_capacity(CLUSTER)
+    recorded.write_text(json.dumps(capacity))
     before = recorded.read_text()
     answers = {"/nodes": [{"node": name, "status": "online"} for name in CLUSTER["nodes"]],
-               "/cluster/resources?type=vm": [{"vmid": vmid} for vmid in existing]}
+               "/cluster/resources?type=vm": [{"vmid": machine} for machine in machines(capacity) - {*gone} | {*extra}]}
     for name in CREDENTIALS:
         monkeypatch.setenv(name, "test")
     monkeypatch.setattr(plan_scale_out, "api_get", answers.__getitem__)
@@ -74,9 +79,15 @@ def test_unknown_load_creates_nothing(monkeypatch, tmp_path):
     assert run(monkeypatch, tmp_path, "--backend", "4", "--check-load") == (1, {}, None)
 
 
-def test_a_machine_left_by_an_interrupted_run_is_reported(monkeypatch, tmp_path, capsys):
-    assert run(monkeypatch, tmp_path, "--backend", "4", existing=[154]) == (1, {}, None)
-    assert "[154] already exist" in capsys.readouterr().out
+@pytest.mark.parametrize("arguments", [("--backend", "4"), ("--frontend", "4"), ()])
+def test_a_machine_left_by_an_interrupted_run_is_reported(monkeypatch, tmp_path, capsys, arguments):
+    assert run(monkeypatch, tmp_path, *arguments, extra=[154]) == (1, {}, None)
+    assert "backend-04 (VMID 154)" in capsys.readouterr().out
+
+
+def test_a_recorded_machine_that_disappeared_stops_the_run(monkeypatch, tmp_path, capsys):
+    assert run(monkeypatch, tmp_path, "--backend", "4", gone=[172]) == (1, {}, None)
+    assert "frontend-02 (VMID 172)" in capsys.readouterr().out
 
 
 def test_missing_capacity_is_an_error(monkeypatch, tmp_path):

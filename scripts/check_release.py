@@ -22,12 +22,13 @@ def request(url, headers):
         return response.read()
 
 
-def checks(version, demo_token):
+def checks(version, demo_token, with_database):
     yield "/", {}, lambda page: bool(page)
     yield "/api/health", {}, lambda page: json.loads(page)["status"] == "UP"
     if version:
         yield "/version.json", {}, lambda page: json.loads(page)["version"] == version
         yield "/api/version", {}, lambda page: json.loads(page)["version"] == version
+    if version and with_database:
         yield "/api/db-health", {}, lambda page: json.loads(page)["status"] == "UP"
         yield "/api/stats", {"X-Demo-Token": demo_token}, lambda page: json.loads(page)["categories"] >= 3
 
@@ -49,16 +50,18 @@ def main():
     parser.add_argument("--state-directory", type=Path, default=STATE_DIRECTORY)
     parser.add_argument("--attempts", type=int, default=5)
     parser.add_argument("--delay", type=float, default=2)
+    parser.add_argument("--without-database", action="store_true", help="Skip the requests that need the database")
     args = parser.parse_args()
+    with_database = not args.without_database
     try:
         version = selected_release(args.state_directory / "app-release.json").get("version", "")
-        demo_token = read_json(args.state_directory / "meowcrud.json").get("demo_token", "") if version else ""
+        demo_token = read_json(args.state_directory / "meowcrud.json").get("demo_token", "") if version and with_database else ""
     except ValueError as error:
         raise SystemExit(f"ERROR: {error}") from None
 
     address = f"http://{load_cluster()['network']['vip']}"
     failed = []
-    for path, headers, accepts in checks(version, demo_token):
+    for path, headers, accepts in checks(version, demo_token, with_database):
         passed = passes(address + path, headers, accepts, args.attempts, args.delay)
         print(f"{'OK' if passed else '::error::Failed'}: {path}")
         if not passed:

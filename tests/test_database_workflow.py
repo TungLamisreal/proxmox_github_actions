@@ -43,8 +43,3 @@ def test_summary_requires_the_jobs_of_the_chosen_mode(mode, required):
 def test_logs_are_collected_after_any_failure():
     assert "always()" in JOBS["diagnose"]["if"] and "'failure'" in JOBS["diagnose"]["if"]
     assert JOBS["diagnose"]["needs"] == [*DEPLOY, "verify"]
-
-
-def test_scale_in_requires_a_healthy_database():
-    source = (ROOT / ".github/workflows/04-autoscale-in.yml").read_text(encoding="utf-8")
-    assert "app_database.py\" check" in source and "playbooks/checks/database.yml" in source

@@ -66,9 +66,9 @@ def test_a_stopped_machine_does_not_prevent_new_ones():
 
 
 def test_capacity_is_recorded_only_after_every_check():
-    writers = [job for job in JOBS for index in steps(job, 'mv "$CAPACITY.new" "$CAPACITY"')]
+    writers = [job for job in JOBS for index in steps(job, "record_capacity.py")]
     assert writers == ["verify"]
-    assert steps("verify", "mv ")[0] == len(JOBS["verify"]["steps"]) - 1
+    assert steps("verify", "record_capacity.py")[0] == len(JOBS["verify"]["steps"]) - 1
 
 
 @pytest.mark.parametrize("situation, expected", [

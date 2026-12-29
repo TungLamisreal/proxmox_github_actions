@@ -123,10 +123,7 @@ jobs:
         run: ansible-playbook playbooks/checks/release.yml --limit "$HOSTS,loadbalancers"
       - run: python3 scripts/check_release.py
       - name: Record the verified capacity
-        run: |
-          umask 077
-          jq . <<< "$PROPOSED" > "$CAPACITY.new"
-          mv "$CAPACITY.new" "$CAPACITY"
+        run: python3 scripts/record_capacity.py --capacity /dev/stdin --recorded "$CAPACITY" <<< "$PROPOSED"
 
   cleanup:
     name: "Remove the machines of this run"

@@ -52,10 +52,40 @@ def test_stopped_machines_are_replaced_only_when_the_running_ones_are_busy(count
     assert scaling.scale_out_target(CLUSTER, "backend", count, load(lowest, running)) == target
 
 
+def history(highest, running, samples=40):
+    def query(expression):
+        if expression.startswith("count("):
+            return running
+        return samples if expression.startswith("count_over_time(") else highest
+    return query
+
+
+@pytest.mark.parametrize("count, highest, target", [(5, 5.9, 5), (5, 4.7, 4), (5, 0.1, 3), (4, 3.6, 3), (4, 3.7, 4), (3, 0, 3), (3, 60, 3)])
+def test_scale_in_keeps_enough_machines_for_the_highest_load(count, highest, target):
+    assert scaling.scale_in_target(CLUSTER, "backend", count, history(highest, count)) == target
+
+
+def test_scale_in_uses_the_highest_load_so_that_a_short_quiet_moment_is_ignored():
+    asked = []
+
+    def query(expression):
+        asked.append(expression)
+        return history(1, 4)(expression)
+    scaling.scale_in_target(CLUSTER, "frontend", 4, query)
+    used = 'sum(rate(meowcloud_lxc_cpu_usage_seconds_total{job="lxc_frontends"}[1m]))'
+    assert asked == ['count(up{job="lxc_frontends"} == 1)', f"count_over_time(({used})[600s:15s])", f"max_over_time(({used})[600s:15s])"]
+
+
+@pytest.mark.parametrize("running, samples", [(4, 40), (5, 39), (5, 1)])
+def test_scale_in_waits_for_every_machine_and_a_complete_history(running, samples):
+    assert scaling.scale_in_target(CLUSTER, "backend", 5, history(0.1, running, samples)) == 5
+
+
+@pytest.mark.parametrize("decide", [scaling.scale_out_target, scaling.scale_in_target])
 @pytest.mark.parametrize("running", [0, 4])
-def test_an_impossible_number_of_running_machines_stops_the_decision(running):
+def test_an_impossible_number_of_running_machines_stops_the_decision(decide, running):
     with pytest.raises(scaling.LoadError, match=f"{running} machines report"):
-        scaling.scale_out_target(CLUSTER, "backend", 3, load(6, running))
+        decide(CLUSTER, "backend", 3, load(6, running))
 
 
 @pytest.mark.parametrize("answer", [b"not json", b"{}", b'{"data": {"result": []}}', b'{"data": {"result": [{"value": [0, "NaN"]}]}}'])
