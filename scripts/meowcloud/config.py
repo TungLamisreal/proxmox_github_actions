@@ -4,8 +4,8 @@ from pathlib import Path
 DEFAULT_PATH = Path(__file__).resolve().parents[2] / "config" / "cluster.json"
 FIXED_GROUPS = ("observer", "tunnel", "loadbalancer", "database")
 POOLS = ("backend", "frontend")
-SCALING_LIMITS = ("target_cpu_percent", "scale_out_cpu_percent", "scale_out_seconds", "max_new_machines",
-                  "node_reserve_mb", "node_max_cpu_percent")
+SCALING_LIMITS = ("target_cpu_percent", "scale_out_cpu_percent", "scale_out_seconds", "scale_in_seconds",
+                  "max_new_machines", "node_reserve_mb", "node_max_cpu_percent")
 ETCD_MEMBERS = {"observer": ("observer", 0), "db-01": ("database", 0), "db-02": ("database", 1)}
 
 

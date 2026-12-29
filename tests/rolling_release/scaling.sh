@@ -3,6 +3,7 @@
 source "$(dirname "$0")/common.sh"
 
 balanced() { docker exec "$1" grep -cE "server ($(IFS='|'; echo "${added[*]}")):" /etc/nginx/conf.d/loadbalancer.conf || true; }
+check_without_database() { python3 "$repository/scripts/check_release.py" --without-database; }
 answers() { for _ in {1..30}; do curl --silent --output /dev/null --write-out '%{http_code}\n' "http://192.168.150.100$1"; done | sort | uniq -c | xargs; }
 
 start_cluster v1
@@ -23,9 +24,20 @@ ok "the new machines receive requests only after their own check"
 
 play deploy/drain -e drained_machines=backend-03,frontend-03
 for loadbalancer in "${loadbalancers[@]}"; do test "$(stopped "$loadbalancer")" = 2; done
+check_without_database
+play deploy/app --limit loadbalancers
+for loadbalancer in "${loadbalancers[@]}"; do test "$(stopped "$loadbalancer")" = 0; test "$(balanced "$loadbalancer")" = 2; done
+play checks/release
+ok "machines that were not deleted receive requests again"
+
+play deploy/drain -e drained_machines=backend-03,frontend-03
+docker rm -f -v "${added[0]}" >/dev/null
+play deploy/drain -e drained_machines=backend-03,frontend-03
+docker rm -f -v "${added[1]}" >/dev/null
+ok "an interrupted removal continues although one machine is already gone"
 render_inventory 2
 play deploy/app --limit loadbalancers
-docker rm -f -v "${added[@]}" >/dev/null
+for loadbalancer in "${loadbalancers[@]}"; do test "$(balanced "$loadbalancer")" = 0; done
 play checks/release
 check
 require_no_failed_request scaling
@@ -35,6 +47,10 @@ docker exec "$database" psql -U postgres -qc "ALTER DATABASE app ALLOW_CONNECTIO
 with_database="$(answers /api/db-health)" without_database="$(answers /api/version)"
 if play checks/pools --limit loadbalancers -e pools_machines=backend-01; then
   echo "::error::A backend without a database passed the check" && exit 1
+fi
+check_without_database
+if check; then
+  echo "::error::The full check passed without a database" && exit 1
 fi
 docker exec "$database" psql -U postgres -qc "ALTER DATABASE app ALLOW_CONNECTIONS true"
 echo "Database closed: /api/db-health answered $with_database, /api/version answered $without_database"

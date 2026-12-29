@@ -81,7 +81,7 @@
 | Database | 9 | **Workflow 06** → lab L2 | Xong (PR 62, 63) |
 | Ứng dụng | 10 | **Workflow 05** → lab L3 | Xong (PR 65) |
 | Autoscale | 11 | **Workflow 03** | Xong, đã chạy thật |
-| | 12 | **Workflow 04** → lab L4 | Đang làm |
+| | 12 | **Workflow 04** → lab L4 | Code xong, chờ CI và lab |
 | | 13 | **Webhook** → lab L5 | Chưa làm |
 | Hoàn thiện | 14 | Keepalived theo dõi HAProxy | Chưa làm |
 | | 15 | **Workflow 00** | Chưa làm |
@@ -818,7 +818,7 @@ Chưa thử: `check_load` khi tải cao (PR 13).
 ### PR 12: Workflow 04
 
 **Lý do:** vấn đề 4 và 5 trong DESIGN.md.
-**Trạng thái:** luồng được chốt ngày 2026-12-30.
+**Trạng thái:** luồng được chốt và code xong ngày 2026-12-30, chờ CI và lab L4.
 
 ```
 check ──→ drain ──→ delete ──→ clean ──→ summary
@@ -869,6 +869,19 @@ Phép so sánh chỉ phát hiện, không tự sửa file: máy có trên Proxmo
 | `scripts/plan_scale_in.py`, `scripts/check_machines.py`, `scripts/record_capacity.py` | Viết lại `04`; `capacity.py`, `scaling.py`, `check_release.py`; `scale_in_seconds` trong `cluster.json`; `03` dùng chung phép so sánh và lệnh ghi số máy | `scale_in_node.py`, `verify_tfplan.py`, `02-setup-lb.yml`, `03-setup-backend.yml`, `04-setup-frontend.yml` |
 
 **Test:** từ chối khi xin dưới `baseline` hoặc nhiều hơn số đang có; máy ở lại hỏng thì chưa rút gì; rút lỗi thì nối lại; xóa lỗi thì thử lại một lần rồi dừng; bấm trùng không xóa thêm; hai hướng lệch giữa file và Proxmox; tải cao, thiếu số liệu hoặc có máy tắt thì vòng lặp không bớt.
+
+| Test cũ | Test mới |
+|---|---|
+| `test_scale_in_node`: chọn máy cuối, không xuống dưới mức sàn, file hỏng là lỗi | `test_plan_scale_in` |
+| `test_missing_state_is_skipped` (thiếu file thì bỏ qua, coi như đang ở mức sàn) | `test_an_unusable_record_is_an_error_not_an_empty_pool`: thiếu số máy là lỗi |
+| `test_scale_in_provider_lock` (so chuỗi trong YAML) | `test_terraform_apply`: action chung dùng `-lockfile=readonly`. Bước `init -upgrade` bị bỏ |
+| `test_scale_in_requires_a_healthy_database` (so chuỗi) | `test_the_database_is_required_only_for_the_automatic_removal` |
+
+`test_scale_in_workflow` chạy các điều kiện `if` của workflow với từng tình huống lỗi giả lập. `tests/rolling_release/scaling.sh` rút máy, nối lại, rút lại khi một máy đã mất, trong lúc có request; và hỏi VIP khi database đóng. `terraform test` kiểm tra xóa máy không làm đổi máy ở lại dù template khác.
+
+**Chưa kiểm chứng:** Terraform thật xóa máy trên Proxmox và lần thử lại sau khi xóa dở; `check_load` với số liệu Prometheus thật; phần Prometheus của `clean`; thời gian chạy.
+
+**Lab L4:** bật cụm → `04` với `backend: 4` trong lúc gửi request → `04` với `backend: 3`, `frontend: 3` → bấm lại cùng số (không xóa gì) → `check_load` lúc rảnh sau khi `03` thêm một máy. Dừng nếu pool còn lại hoặc VIP không khỏe.
 
 **Ngay sau PR 12, một PR nhỏ:** `05` gọi phép so sánh ở bước đầu, để từ chối sớm thay vì deploy nửa chừng rồi đỏ. Tách riêng vì đổi hành vi của `05`. `06` chưa cần, vì không thay đổi backend và frontend.
 

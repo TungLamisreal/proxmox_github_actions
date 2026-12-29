@@ -1,5 +1,6 @@
 import http.server
 import json
+import sys
 import threading
 
 import pytest
@@ -71,6 +72,17 @@ def test_images_from_the_template_need_no_database(site):
     pages, requested, _ = site
     check_release.main()
     assert requested == ["/", "/api/health"]
+
+
+def test_a_check_without_the_database_passes_while_the_database_is_down(site, monkeypatch):
+    pages, requested, state = site
+    (state / "app-release.json").write_text(json.dumps(RELEASE))
+    (state / "meowcrud.json").unlink()
+    serve_release(pages, RELEASE["version"])
+    del pages["/api/db-health"], pages["/api/stats"]
+    monkeypatch.setattr("sys.argv", [*sys.argv, "--without-database"])
+    check_release.main()
+    assert requested == ["/", "/api/health", "/version.json", "/api/version"]
 
 
 def test_recorded_release_is_checked_unless_another_one_is_selected(site, monkeypatch):

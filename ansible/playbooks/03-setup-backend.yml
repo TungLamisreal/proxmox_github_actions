@@ -1,7 +1,0 @@
----
-- name: Deploy the backend pool
-  hosts: backends
-  become: true
-  gather_facts: false
-  roles:
-    - backend

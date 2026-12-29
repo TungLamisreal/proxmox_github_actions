@@ -1,7 +1,0 @@
----
-- name: Deploy the frontend pool
-  hosts: frontends
-  become: true
-  gather_facts: false
-  roles:
-    - frontend
