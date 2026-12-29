@@ -150,9 +150,13 @@ jobs:
       - run: bash tests/database_cluster/run.sh
 
   rolling-release:
-    name: "Rolling release and rollback"
+    name: "Machines under load (${{ matrix.scenario }})"
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [release, scaling]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -162,7 +166,7 @@ jobs:
           cache-dependency-path: requirements-dev.txt
       - run: python -m pip install -r requirements-dev.txt
       - run: ansible-galaxy collection install --no-deps -r ansible/requirements.yml
-      - run: bash tests/rolling_release/run.sh
+      - run: bash tests/rolling_release/${{ matrix.scenario }}.sh
 
   summary:
     name: "CI summary"
