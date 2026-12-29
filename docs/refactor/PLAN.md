@@ -82,7 +82,7 @@
 | Ứng dụng | 10 | **Workflow 05** → lab L3 | Xong (PR 65) |
 | Autoscale | 11 | **Workflow 03** | Xong, đã chạy thật |
 | | 12 | **Workflow 04** → lab L4 | Xong (PR 73, 74), lab L4 đạt |
-| | 13 | **Webhook** → lab L5 | Chưa làm |
+| | 13 | **Vòng lặp tự scale** thay webhook → lab L5 | Đang làm |
 | Hoàn thiện | 14 | Keepalived theo dõi HAProxy | Chưa làm |
 | | 15 | **Workflow 00** | Chưa làm |
 | | 16 | Siết quyền truy cập Proxmox → lab L6 | Chưa làm |
@@ -898,15 +898,51 @@ Lần đầu của bước 4 treo ở "Set up job" vì Ceph mất quorum, bị h
 ### PR 13: Vòng lặp autoscale thay webhook
 
 **Lý do:** vấn đề 2 và 9 trong DESIGN.md. Không còn cổng 5000 nên không cần token cho webhook.
+**Trạng thái:** thiết kế duyệt ngày 2026-12-30, đang làm trên branch `rebuild-autoscaler`.
+
+```
+CT120: meowcloud-autoscaler.service, mỗi 15 giây
+  file số máy ─┐
+  Prometheus ──┼─ lỗi hoặc thiếu số liệu ─→ đứng yên
+  GitHub ──────┘
+       ▼
+    decide()   xét từ trên xuống
+       ├ có workflow 00–06 chưa xong ─────→ đứng yên
+       ├ có pool thiếu máy ─ 03 không bị khóa ─→ gọi 03, tối đa 2 máy
+       ├ có pool dư, không máy nào tắt ─ 04 không bị khóa ─→ gọi 04, bớt 1 máy
+       └ còn lại ─────────────────────────→ đứng yên
+```
+
+**Quyết định bổ sung cho bảng ở mục 4**
+
+| Điểm | Quyết định | Lý do |
+|---|---|---|
+| Có máy tắt ở một pool | Thêm máy vẫn tính riêng từng pool. Bớt máy thì tạm dừng ở cả hai pool | `04` kiểm tra mọi máy ở lại của cả hai pool nên sẽ đỏ; đỏ hai lần thì vòng lặp tự khóa `04` |
+| Tách `app.tfstate` làm hai | Không tách | Một lần chạy có thể đổi cả hai pool; hai state thêm trạng thái "xong một nửa" mà không bỏ được bước kiểm tra của `04` |
+| Khóa workflow | 2 lần xong gần nhất đều không xanh, kể cả bị hủy. Mở khóa bằng một lần chạy tay xanh, để trống số máy cũng được | Dừng khi hỏng lặp lại; hủy hai lần cũng là một cách dừng |
+| Run của pull request | Không tính là đang bận | `05` trên pull request chỉ build, không đụng cụm. Nếu tính thì PR của người ngoài có thể làm vòng lặp đứng yên |
+| Sau khi gọi | Nghỉ 60 giây | GitHub cần vài giây để hiện run mới |
+| Log | Chỉ ghi khi quyết định đổi | Khung log trên dashboard chỉ giữ 200 dòng |
+| Tài khoản chạy | `github-runner`, systemd che thư mục home | File số máy chỉ `github-runner` đọc được; vòng lặp không cần thấy SSH key hay mật khẩu Vault |
+| GitHub token | Fine-grained, chỉ repo này, Actions: Read and write. File `/etc/meowcloud-autoscaler/github-token`, quyền `0600`, chủ repo tự đặt | Quyền nhỏ nhất đủ để đọc run và gọi workflow. Token cũ nằm trong unit file ai cũng đọc được, phải thu hồi |
+| Bật service | Playbook chỉ cài, không bật | Cài code không làm hệ thống tự scale |
+| `check_load` để trống cả hai số máy | Báo lỗi | Trước đây báo "đủ máy" dù chưa đo tải |
+
 **File**
 
 | Tạo | Sửa | Xóa |
 |---|---|---|
-| `scripts/autoscaler.py` với hàm `decide()`; playbook cài systemd unit trên CT120 | Role `observer`: bỏ 4 rule scale và receiver webhook | `scripts/webhook_listener.py`, `tests/test_alert_batching.py` |
+| `scripts/autoscaler.py`; `playbooks/deploy/autoscaler.yml` cài vòng lặp và phần đọc log; `tests/test_autoscaler.py`, `tests/test_autoscaler_playbook.py`, `tests/test_grafana_dashboard.py` | `scaling.py`, `capacity.py`, `plan_scale_out.py`, `plan_scale_in.py`, `runner.py`, `provision_preflight.py`, `destroy_guard.py`; role `observer`; dashboard và `monitoring/grafana/journal`; `network.runner` trong `cluster.json` | `scripts/webhook_listener.py`, playbook `28`, `alert.rules.yml.j2`, `tests/test_alert_batching.py` |
 
-**Phải sửa theo:** dashboard và `monitoring/grafana/journal` đang đọc log của webhook; `provision_preflight.py`, `destroy_guard.py`, `runner.py` đang kiểm tra service webhook.
-**Đổi hành vi:** ref dispatch cấu hình được, mặc định `main`; GitHub token đọc từ file `0600`.
-**Test:** mỗi dòng trong bảng ở mục 4 là một unit test của `decide()`; không dispatch khi GitHub hoặc Prometheus lỗi.
+**Các bước**, mỗi bước một commit, test trước:
+
+- [ ] `check_load` không có số máy là lỗi
+- [ ] `decide()` và phần đọc GitHub, Prometheus, file số máy
+- [ ] Playbook cài vòng lặp, journal đọc log của vòng lặp
+- [ ] `01` và `02` kiểm tra service mới
+- [ ] Bỏ rule scale, receiver và webhook cũ
+- [ ] Dashboard hiện số máy đang chạy và log của vòng lặp
+- [ ] Bảng xử lý lỗi, hướng dẫn L5
 
 ### PR 14: Keepalived theo dõi HAProxy
 
