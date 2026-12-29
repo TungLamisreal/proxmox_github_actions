@@ -102,6 +102,11 @@ def test_the_load_can_only_reduce_the_removal(monkeypatch, tmp_path, wanted, nee
     assert (code, outputs["vmids"]) == (0, vmids)
 
 
+def test_a_load_check_without_a_number_is_an_error(monkeypatch, tmp_path, capsys):
+    assert run(monkeypatch, tmp_path, "--check-load", needed=3) == (1, {}, None)
+    assert "check_load needs a number" in capsys.readouterr().out
+
+
 def test_unknown_load_removes_nothing(monkeypatch, tmp_path):
     assert run(monkeypatch, tmp_path, "--backend", "4", "--check-load") == (1, {}, None)
 

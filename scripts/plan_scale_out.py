@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from meowcloud.capacity import (
-    RequestError, checked_counts, machines_between, requested_count, require_recorded_machines)
+    RequestError, checked_counts, machines_between, requested_count, require_a_number, require_recorded_machines)
 from meowcloud.config import POOLS, load_cluster
 from meowcloud.placement import PlacementError, choose_nodes, measure_nodes
 from meowcloud.proxmox import api_get, select_app_template
@@ -23,6 +23,8 @@ def place(cluster, machines, guests):
 
 
 def plan(cluster, capacity, path, wanted, check_load, query):
+    if check_load:
+        require_a_number(wanted)
     counts = checked_counts(capacity, path, cluster)
     targets = {pool: requested_count(pool, wanted[pool], counts[pool], counts[pool], cluster["groups"][pool]["max"]) for pool in POOLS}
     guests = api_get("/cluster/resources?type=vm")
