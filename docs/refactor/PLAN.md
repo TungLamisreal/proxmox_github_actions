@@ -883,7 +883,7 @@ Phép so sánh chỉ phát hiện, không tự sửa file: máy có trên Proxmo
 
 **Lab L4:** bật cụm → `04` với `backend: 4` trong lúc gửi request → `04` với `backend: 3`, `frontend: 3` → bấm lại cùng số (không xóa gì) → `check_load` lúc rảnh sau khi `03` thêm một máy. Dừng nếu pool còn lại hoặc VIP không khỏe.
 
-**Ngay sau PR 12, một PR nhỏ:** `05` gọi phép so sánh ở bước đầu, để từ chối sớm thay vì deploy nửa chừng rồi đỏ. Tách riêng vì đổi hành vi của `05`. `06` chưa cần, vì không thay đổi backend và frontend.
+**Ngay sau PR 12, một PR nhỏ (code xong ngày 2026-12-30, chờ CI):** `05` so sánh file với Proxmox ở đầu job `migrate`, để từ chối trước khi sửa schema thay vì deploy nửa chừng rồi đỏ. Tách riêng vì đổi hành vi của `05`: nay `05` cũng dừng khi không hỏi được Proxmox. Máy đang tắt không bị tính là lệch. Token Proxmox chỉ có ở đúng bước này. `06` chưa cần, vì không thay đổi backend và frontend.
 
 ### PR 13: Vòng lặp autoscale thay webhook
 

@@ -217,6 +217,7 @@ Sau 01, `/` là trang mặc định của Nginx. Giao diện MeowCloud chỉ có
 | 06 patroni | Ổ dữ liệu, container Patroni | Ổ có dữ liệu lạ, DB không lên | Dấu sở hữu trên ổ, `/readiness` | Fail-closed, không xóa dữ liệu, tự chạy `diagnose` | Thủ công |
 | 06 proxy | HAProxy trên hai LB | Cấu hình sai | `haproxy -c` trước khi thay file | Fail-closed, giữ cấu hình cũ | Thủ công |
 | 06 application-database | User, database, `meowcrud.json` | SQL lỗi giữa chừng | Mã lỗi `psql`, `initialized: false` | Fail-closed; chạy lại dùng đúng mật khẩu đã lưu | Thủ công |
+| 05 migrate, bước đầu | Không | File lệch với Proxmox, không hỏi được Proxmox | `check_machines.py` | Fail-closed trước khi sửa schema | Thủ công: xử lý 03 hoặc 04 dở dang trước |
 | 05 migrate | Schema DB | Migration lỗi | Mã lỗi của lệnh `migrate` | Fail-closed, forward-fix | Thủ công |
 | 05 deploy, verify | Container ứng dụng, upstream của LB | Máy không khỏe, VIP trả sai version | Healthcheck từng máy, image đang chạy, VIP | Rollback về `app-release.json` rồi kiểm tra lại; workflow vẫn đỏ | Tự động |
 | 05 rollback | Như trên | Bản cũ cũng không khỏe | Cùng playbook kiểm tra | Fail-closed, máy lỗi ở lại trạng thái `down` | Thủ công |
