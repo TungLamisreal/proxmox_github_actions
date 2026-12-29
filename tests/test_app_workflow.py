@@ -3,6 +3,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from meowcloud.runner import CREDENTIALS
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = yaml.safe_load((ROOT / ".github/workflows/05-app-deploy.yml").read_text(encoding="utf-8"))
 JOBS = WORKFLOW["jobs"]
@@ -28,6 +30,14 @@ def test_pull_requests_never_reach_the_cluster():
     assert JOBS["migrate"]["needs"] == ["build"]
     assert "migrate" in JOBS["deploy"]["needs"] and "deploy" in JOBS["verify"]["needs"]
     assert "if" not in JOBS["deploy"] and "if" not in JOBS["verify"]
+
+
+def test_nothing_changes_while_proxmox_and_the_recorded_machines_differ():
+    first = next(step for step in JOBS["migrate"]["steps"] if "run" in step)
+    assert first["run"] == 'python3 scripts/check_machines.py --recorded "$CAPACITY"'
+    assert set(first["env"]) == set(CREDENTIALS)
+    holders = [step for job in JOBS.values() for step in [job, *job["steps"]] if set(step.get("env", {})) & set(CREDENTIALS)]
+    assert holders == [first] and not set(WORKFLOW["env"]) & set(CREDENTIALS)
 
 
 def test_images_are_published_only_after_the_tests():
