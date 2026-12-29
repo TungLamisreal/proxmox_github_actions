@@ -47,16 +47,18 @@ def test_scaling_requires_a_healthy_database():
     assert steps("create", "app_database.py check")[0] < steps("create", "checks/database.yml")[0] < steps("create", "plan_scale_out.py")[0]
 
 
-def test_requests_arrive_only_after_the_application_was_checked():
-    install, measure, send = (steps("configure", text)[0] for text in (
-        'app.yml --limit "$HOSTS"', "monitoring.yml", "app.yml --limit loadbalancers"))
-    assert install < measure < send
+def test_requests_arrive_only_after_every_check_of_the_new_machines():
+    order = [steps("configure", text)[0] for text in (
+        'app.yml --limit "$HOSTS"', "monitoring.yml", "checks/identity.yml", "checks/pools.yml", "app.yml --limit loadbalancers")]
+    assert order == sorted(order)
+    assert "checks/service_isolation.yml" in JOBS["configure"]["steps"][order[2]]["run"]
+    assert order[-1] == len(JOBS["configure"]["steps"]) - 1
 
 
 def test_a_stopped_machine_does_not_prevent_new_ones():
     playbooks = [step["run"] for job in ("create", "configure", "verify") for step in JOBS[job]["steps"]
                  if step.get("run", "").startswith("ansible-playbook")]
-    assert len(playbooks) == 7
+    assert len(playbooks) == 8
     assert [command for command in playbooks if "--limit" not in command] == [
         'ansible-playbook playbooks/checks/pools.yml -e "pools_machines=$HOSTS"']
     limits = {command.split("--limit ")[1].strip('"') for command in playbooks if "--limit" in command}

@@ -72,7 +72,7 @@ jobs:
           var-file: ${{ runner.temp }}/capacity.json
 
   configure:
-    name: "Install the machines, then send them requests"
+    name: "Install and check the machines, then send them requests"
     needs: [create]
     if: needs.create.outputs.vmids != ''
     runs-on: self-hosted
@@ -96,6 +96,12 @@ jobs:
       - name: Measure the new machines
         working-directory: ansible
         run: ansible-playbook playbooks/deploy/monitoring.yml --tags prometheus --limit "$HOSTS,monitoring"
+      - name: Check that the new machines run only their own services
+        working-directory: ansible
+        run: ansible-playbook playbooks/checks/identity.yml playbooks/checks/service_isolation.yml --limit "$HOSTS,loadbalancers"
+      - name: Check that the load balancers, the database and Prometheus reach the new machines
+        working-directory: ansible
+        run: ansible-playbook playbooks/checks/pools.yml -e "pools_machines=$HOSTS"
       - name: Send requests to the new machines
         working-directory: ansible
         run: ansible-playbook playbooks/deploy/app.yml --limit loadbalancers
@@ -112,12 +118,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/ansible-env
       - run: python3 scripts/render_inventory.py --capacity /dev/stdin --output ansible/inventory.ini <<< "$PROPOSED"
-      - name: Check the new machines
+      - name: Check the new machines and the load balancers
         working-directory: ansible
-        run: ansible-playbook playbooks/checks/identity.yml playbooks/checks/service_isolation.yml playbooks/checks/release.yml --limit "$HOSTS,loadbalancers"
-      - name: Check that the new machines receive requests and are measured
-        working-directory: ansible
-        run: ansible-playbook playbooks/checks/pools.yml -e "pools_machines=$HOSTS"
+        run: ansible-playbook playbooks/checks/release.yml --limit "$HOSTS,loadbalancers"
       - run: python3 scripts/check_release.py
       - name: Record the verified capacity
         run: |
