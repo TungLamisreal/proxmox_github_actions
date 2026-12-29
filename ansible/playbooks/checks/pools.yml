@@ -6,9 +6,9 @@
   vars:
     pools_checked: "{{ pools_machines.split(',') if pools_machines is defined else groups.backends + groups.frontends }}"
   tasks:
-    - name: Request every machine directly
+    - name: Request every machine directly, and the database through every backend
       ansible.builtin.uri:
-        url: "http://{{ hostvars[item].ansible_host }}:{{ '5000/health' if item in groups.backends else '80/' }}"
+        url: "http://{{ hostvars[item].ansible_host }}:{{ '5000/db-health' if item in groups.backends else '80/' }}"
         timeout: 5
       loop: "{{ pools_checked }}"
       register: pools_answer

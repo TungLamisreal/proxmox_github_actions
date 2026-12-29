@@ -165,6 +165,7 @@ load_images "${added[@]}"
 start_load scaling
 render_inventory 3
 play deploy/app --limit backend-03,frontend-03
+play checks/pools --limit loadbalancers -e pools_machines=backend-03,frontend-03
 for loadbalancer in "${loadbalancers[@]}"; do test "$(balanced "$loadbalancer")" = 0; done
 play deploy/app --limit loadbalancers
 for loadbalancer in "${loadbalancers[@]}"; do test "$(balanced "$loadbalancer")" = 2; done
@@ -184,12 +185,15 @@ echo "OK: two machines were added and removed without a failed request"
 
 docker exec "$database" psql -U postgres -qc "ALTER DATABASE app ALLOW_CONNECTIONS false"
 with_database="$(answers /api/db-health)" without_database="$(answers /api/version)"
+if play checks/pools --limit loadbalancers -e pools_machines=backend-01; then
+  echo "::error::A backend without a database passed the check" && exit 1
+fi
 docker exec "$database" psql -U postgres -qc "ALTER DATABASE app ALLOW_CONNECTIONS true"
 echo "Database closed: /api/db-health answered $with_database, /api/version answered $without_database"
 test "$with_database" = "30 503"
 test "$without_database" = "30 200"
 check
-echo "OK: without a database, only the requests that need it fail"
+echo "OK: without a database, only the requests that need it fail, and no backend passes the check for new machines"
 
 docker stop "${backends[1]}" >/dev/null
 play checks/pools --limit loadbalancers -e pools_machines=backend-01,frontend-02
