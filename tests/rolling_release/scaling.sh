@@ -6,12 +6,7 @@ balanced() { docker exec "$1" grep -cE "server ($(IFS='|'; echo "${added[*]}")):
 answers() { for _ in {1..30}; do curl --silent --output /dev/null --write-out '%{http_code}\n' "http://192.168.150.100$1"; done | sort | uniq -c | xargs; }
 
 start_cluster v1
-connect_database
-release v1 > "$state/app-release.json"
-play deploy/app
-play deploy/migrate
-check
-ok "the cluster runs the recorded release"
+deploy_first_release
 
 for machine in "${added[@]}"; do start_machine application "$machine"; done
 load_images "${added[@]}"

@@ -115,3 +115,12 @@ start_cluster() {
   render_inventory 2
   ok "the machines are ready"
 }
+
+deploy_first_release() {
+  connect_database
+  release v1 > "$state/app-release.json"
+  play deploy/app
+  play deploy/migrate
+  check
+  ok "the cluster runs the recorded release"
+}

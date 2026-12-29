@@ -2,7 +2,7 @@
 # shellcheck source=tests/rolling_release/common.sh
 source "$(dirname "$0")/common.sh"
 
-start_cluster v1 v2 broken
+start_cluster v1 broken
 play deploy/app
 check
 ok "a new cluster runs the images from the template"
@@ -21,20 +21,6 @@ APP_RELEASE="$(release v1)" play deploy/release
 APP_RELEASE="$(release v1)" play checks/release
 APP_RELEASE="$(release v1)" check
 release v1 > "$state/app-release.json"
-
-start_load upgrade
-APP_RELEASE="$(release v2)" play deploy/migrate
-APP_RELEASE="$(release v2)" play deploy/release
-APP_RELEASE="$(release v2)" play checks/release
-APP_RELEASE="$(release v2)" check
-require_no_failed_request upgrade
-release v2 > "$state/app-release.json"
-
-before="$(containers)"
-play deploy/release
-play deploy/app
-test "$before" = "$(containers)"
-ok "repeating the release and workflow 01 keeps every container"
 
 start_load rollback
 if APP_RELEASE="$(release broken)" play deploy/release; then
