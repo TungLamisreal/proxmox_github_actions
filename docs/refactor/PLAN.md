@@ -902,12 +902,11 @@ Lần đầu của bước 4 treo ở "Set up job" vì Ceph mất quorum, bị h
 
 ```
 CT120: meowcloud-autoscaler.service, mỗi 15 giây
-  file số máy ─┐
-  Prometheus ──┼─ lỗi hoặc thiếu số liệu ─→ đứng yên
-  GitHub ──────┘
+  GitHub ─── có workflow 00–06 chưa xong ─→ đứng yên
        ▼
+  file số máy, Prometheus
+       ▼                nguồn nào lỗi hoặc thiếu số liệu ─→ đứng yên
     decide()   xét từ trên xuống
-       ├ có workflow 00–06 chưa xong ─────→ đứng yên
        ├ có pool thiếu máy ─ 03 không bị khóa ─→ gọi 03, tối đa 2 máy
        ├ có pool dư, không máy nào tắt ─ 04 không bị khóa ─→ gọi 04, bớt 1 máy
        └ còn lại ─────────────────────────→ đứng yên
