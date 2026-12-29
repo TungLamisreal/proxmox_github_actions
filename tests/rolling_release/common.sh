@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+state=/opt/meowcloud-iac/state
+if [[ -e /opt/meowcloud-iac ]]; then
+  echo "/opt/meowcloud-iac exists. This test only runs on a disposable machine." >&2
+  exit 1
+fi
+here="$(cd "$(dirname "$0")" && pwd)"
+repository="$(cd "$here/../.." && pwd)"
+work="$(mktemp -d)"
+network=meow-release-test
+database=192.168.150.200 token=ci-token password=ci-password
+backends=(192.168.150.101 192.168.150.102)
+frontends=(192.168.150.171 192.168.150.172)
+loadbalancers=(192.168.150.61 192.168.150.62)
+machines=("${backends[@]}" "${frontends[@]}")
+added=(192.168.150.103 192.168.150.173)
+export ANSIBLE_ROLES_PATH="$repository/ansible/roles" ANSIBLE_NOCOLOR=1
+
+ok() { echo "OK after $((SECONDS / 60))m$((SECONDS % 60))s: $*"; }
+
+finish() {
+  status=$?
+  if ((status)); then
+    sed -n 's/^\(fatal\|failed\): /::error::/p' "$work"/*.log 2>/dev/null | cut -c1-900 || true
+    for machine in "${backends[@]}"; do
+      echo "=== $machine"
+      docker exec "$machine" sh -c 'docker ps --all; docker logs --tail 40 meow-backend-app; journalctl -u docker -n 20 --no-pager' 2>&1 || true
+    done
+    docker exec "${loadbalancers[0]}" sh -c 'cat /etc/nginx/conf.d/loadbalancer.conf; tail -n 40 /var/log/nginx/error.log' 2>&1 || true
+  fi
+  touch "$work/stop"
+  docker rm -f -v "${machines[@]}" "${added[@]}" "${loadbalancers[@]}" "$database" >/dev/null 2>&1 || true
+  docker network rm "$network" >/dev/null 2>&1 || true
+  sudo rm -rf "$work" /opt/meowcloud-iac
+  exit "$status"
+}
+trap finish EXIT
+
+start_machine() {
+  docker run --detach --privileged --cgroupns private --env container=docker --name "$2" --hostname "$2" --network "$network" --ip "$2" \
+    --tmpfs /run --tmpfs /tmp "release-$1" >/dev/null
+}
+
+play() {
+  echo "=== $1"
+  ansible-playbook -i "$work/inventory.ini" "$repository/ansible/playbooks/$1.yml" "${@:2}" \
+    -e ansible_connection=community.docker.docker > >(tee -a "$work/ansible.log") 2>&1
+}
+
+load_images() {
+  local jobs=()
+  for machine in "$@"; do
+    timeout 60 bash -c "until docker exec $machine docker info >/dev/null 2>&1; do sleep 1; done"
+    docker exec --interactive "$machine" docker load --quiet < "$work/images.tar" &
+    jobs+=($!)
+  done
+  for job in "${jobs[@]}"; do wait "$job"; done
+}
+
+render_inventory() {
+  PYTHONPATH="$repository/scripts" python3 -c "
+from meowcloud.config import load_cluster
+from meowcloud.inventory import render
+print(render(load_cluster(), $1, $1))" > "$work/inventory.ini"
+}
+
+release() { jq -nc --arg tag "$1" '{backend_image: "ghcr.io/test/backend:\($tag)", frontend_image: "ghcr.io/test/frontend:\($tag)", version: $tag}'; }
+containers() { for machine in "${machines[@]}"; do docker exec "$machine" docker ps --quiet --no-trunc; done; }
+stopped() { docker exec "$1" grep -cE ' down;$' /etc/nginx/conf.d/loadbalancer.conf || true; }
+check() { python3 "$repository/scripts/check_release.py"; }
+
+start_load() {
+  rm -f "$work/stop"
+  python3 "$here/load.py" http://192.168.150.100 "$token" "$work/$1.json" "$work/stop" &
+  load=$!
+  sleep 3
+}
+
+require_no_failed_request() {
+  sleep 3
+  touch "$work/stop"
+  wait "$load"
+  jq -r '.errors[:10][] | "::error::\(.)"' "$work/$1.json"
+  jq -c '{requests, errors: (.errors | length)}' "$work/$1.json"
+  jq -e '(.errors | length) == 0 and .requests.POST > 50 and .requests.GET > 50' "$work/$1.json" >/dev/null
+  saved="$(docker exec "$database" psql -U postgres -d app -Atc "SELECT count(*) FROM categories WHERE name LIKE 'load-$1-%'")"
+  test "$saved" = "$(jq '.created | length' "$work/$1.json")"
+  ok "no failed request during $1, and all $saved created rows are in the database"
+}
+
+connect_database() {
+  jq -n --arg host "$database" --arg password "$password" --arg token "$token" \
+    '{initialized: true, db_host: $host, db_port: 5432, db_name: "app", db_user: "postgres", db_password: $password, demo_token: $token}' > "$state/meowcrud.json"
+}
+
+start_cluster() {
+  for tag in "$@"; do
+    docker build --quiet --build-arg "APP_VERSION=${tag/broken/wrong}" --tag "ghcr.io/test/backend:$tag" "$repository/apps/backend"
+    docker build --quiet --build-arg "APP_VERSION=$tag" --tag "ghcr.io/test/frontend:$tag" "$repository/apps/frontend"
+  done
+  docker tag ghcr.io/test/backend:v1 meow-backend:latest
+  docker pull --quiet nginx:alpine
+  docker save --output "$work/images.tar" meow-backend:latest nginx:alpine "${@/#/ghcr.io/test/backend:}" "${@/#/ghcr.io/test/frontend:}"
+  docker build --quiet --target application --tag release-application "$here"
+  docker build --quiet --target loadbalancer --tag release-loadbalancer "$here"
+
+  docker network create --subnet 192.168.150.0/24 "$network" >/dev/null
+  for machine in "${machines[@]}"; do start_machine application "$machine"; done
+  for machine in "${loadbalancers[@]}"; do start_machine loadbalancer "$machine"; done
+  docker run --detach --name "$database" --network "$network" --ip "$database" -e "POSTGRES_PASSWORD=$password" -e POSTGRES_DB=app postgres:15-alpine >/dev/null
+  load_images "${machines[@]}"
+
+  sudo install -d -o "$USER" "$state"
+  render_inventory 2
+  ok "the machines are ready"
+}
+
+deploy_first_release() {
+  connect_database
+  release v1 > "$state/app-release.json"
+  play deploy/app
+  play deploy/migrate
+  check
+  ok "the cluster runs the recorded release"
+}

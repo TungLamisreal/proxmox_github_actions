@@ -80,7 +80,7 @@
 | | 8 | Workflow 01, phần phụ | Xong (PR 61) |
 | Database | 9 | **Workflow 06** → lab L2 | Xong (PR 62, 63) |
 | Ứng dụng | 10 | **Workflow 05** → lab L3 | Xong (PR 65) |
-| Autoscale | 11 | **Workflow 03** | Code xong, chờ CI và chạy thật |
+| Autoscale | 11 | **Workflow 03** | Xong, đã chạy thật |
 | | 12 | **Workflow 04** → lab L4 | Chưa làm |
 | | 13 | **Webhook** → lab L5 | Chưa làm |
 | Hoàn thiện | 14 | Keepalived theo dõi HAProxy | Chưa làm |
@@ -800,8 +800,14 @@ Các nhóm luật và danh sách IP của firewall được tạo tay trên Prox
 | 03 với `backend: 4` lần hai, ngày 29/12 | 52526984360 | Xanh, 42 giây, không đổi gì |
 | 03 với `backend: 5` và `check_load` lúc rảnh | 52528107470 | Xanh. Đo được 4 trên 4 máy, CPU 0%, không tạo gì |
 | 03 với `frontend: 4` | 52529281952 | Xanh, 3 phút 12 giây. frontend-04 ở node3. 8.098 request đọc, 0 lỗi. Hai LB đã có bản sửa 503 |
+| 03 với `backend: 5`, cố ý hỏng ở bước cuối của `verify` | 52533195095 | Đỏ đúng ý. `cleanup` xanh, 1 phút 13 giây: rút và xóa đúng backend-05, không sót ổ đĩa hay firewall, máy cũ không đổi. Không đo request trong lần này |
+| 03 với `backend: 5` khi frontend-03 đang tắt | 52536069558 | Xanh, 3 phút 27 giây. Terraform tự bật lại frontend-03. backend-05 ở node2. 11.204 request đọc, 0 lỗi |
 
-Chưa thử: `check_load` khi tải cao (PR 13), thêm máy khi có máy tắt, `cleanup`.
+Chưa thử: `check_load` khi tải cao (PR 13).
+
+**Giới hạn còn lại:** Terraform khai báo mọi máy phải đang chạy. Máy cũ hỏng hẳn, bật không lên, thì nhiều khả năng apply lỗi giữa chừng và `03` dừng (chưa thử). Để "Giao thức Healing" xử lý: gỡ máy hỏng trước rồi mới thêm máy.
+
+**Máy tắt trước khi được gỡ:** Nginx đợi 2 giây rồi chuyển sang máy khác, nên khách không lỗi nhưng thỉnh thoảng chậm 2 giây.
 
 **Kiểm tra hết rồi mới nhận khách:** trước đây danh tính, dịch vụ lạ, đường từ LB và Prometheus chỉ được kiểm tra sau khi máy mới đã nhận khách, và không bước nào hỏi database qua riêng máy mới. Nay tất cả nằm trong `configure`, trước bước nối Nginx; `checks/pools.yml` gọi `/db-health` của từng backend. Sau khi nối chỉ còn kiểm tra LB và VIP.
 
@@ -910,6 +916,18 @@ Làm sau PR 17, khi mọi luồng chính đã chạy thật. Không chặn các 
 - **Thứ tự với scale (dự kiến):** có workflow đang chạy hoặc chờ thì đứng yên → có máy chết thì dựng lại → thiếu máy thì thêm → dư máy thì bớt. Mỗi vòng chỉ làm một việc, để Healing và `03` không cùng bù cho một máy.
 - Công thức số máy giữ nguyên: phần cộng bù tự về 0 khi không còn máy tắt, và vẫn cần khi dựng lại nhiều lần không được.
 - Chưa chốt: máy không trả lời bao lâu thì tính là chết.
+
+## Mở rộng: máy dự phòng (warm pool)
+
+Ý tưởng để dành, chỉ xem lại sau khi vòng lặp của PR 13 chạy ổn. Mỗi pool giữ một máy đã cài app nhưng đang tắt; khi cần thì bật thay vì tạo mới (`03` mất khoảng 3 phút).
+
+- Máy dự phòng phải là loại riêng trong file số máy. Nếu không, công thức coi nó là máy chết và cộng bù.
+- CPU chỉ tính trên máy đang chạy, nên mức 60% và 66% giữ nguyên.
+- Tải cao dưới 1 phút do phần dư đỡ; cao liên tục đủ 1 phút mới bật máy dự phòng.
+- `05` phải dựng lại máy dự phòng, nếu không nó bật lên với bản app cũ.
+- Node vẫn phải chừa RAM cho nó.
+
+**Lý do chưa làm:** thêm trạng thái phải quản lý, trong khi 3 phút chấp nhận được với đồ án.
 
 ## Merge cuối
 
