@@ -917,6 +917,18 @@ Làm sau PR 17, khi mọi luồng chính đã chạy thật. Không chặn các 
 - Công thức số máy giữ nguyên: phần cộng bù tự về 0 khi không còn máy tắt, và vẫn cần khi dựng lại nhiều lần không được.
 - Chưa chốt: máy không trả lời bao lâu thì tính là chết.
 
+## Mở rộng: máy dự phòng (warm pool)
+
+Ý tưởng để dành, chỉ xem lại sau khi vòng lặp của PR 13 chạy ổn. Mỗi pool giữ một máy đã cài app nhưng đang tắt; khi cần thì bật thay vì tạo mới (`03` mất khoảng 3 phút).
+
+- Máy dự phòng phải là loại riêng trong file số máy. Nếu không, công thức coi nó là máy chết và cộng bù.
+- CPU chỉ tính trên máy đang chạy, nên mức 60% và 66% giữ nguyên.
+- Tải cao dưới 1 phút do phần dư đỡ; cao liên tục đủ 1 phút mới bật máy dự phòng.
+- `05` phải dựng lại máy dự phòng, nếu không nó bật lên với bản app cũ.
+- Node vẫn phải chừa RAM cho nó.
+
+**Lý do chưa làm:** thêm trạng thái phải quản lý, trong khi 3 phút chấp nhận được với đồ án.
+
 ## Merge cuối
 
 Một PR từ `rebuild` vào `main`, chủ repo tự merge. PR này chạm `apps/**` nên sẽ kích hoạt workflow 05. Trước khi merge: bật sẵn cụm, hoặc đặt `MEOWCLOUD_APP_CICD_ENABLED=false`.
