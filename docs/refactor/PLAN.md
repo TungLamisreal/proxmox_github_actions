@@ -81,7 +81,7 @@
 | Database | 9 | **Workflow 06** → lab L2 | Xong (PR 62, 63) |
 | Ứng dụng | 10 | **Workflow 05** → lab L3 | Xong (PR 65) |
 | Autoscale | 11 | **Workflow 03** | Xong, đã chạy thật |
-| | 12 | **Workflow 04** → lab L4 | Code xong, chờ CI và lab |
+| | 12 | **Workflow 04** → lab L4 | Xong (PR 73, 74), lab L4 đạt |
 | | 13 | **Webhook** → lab L5 | Chưa làm |
 | Hoàn thiện | 14 | Keepalived theo dõi HAProxy | Chưa làm |
 | | 15 | **Workflow 00** | Chưa làm |
@@ -818,7 +818,7 @@ Chưa thử: `check_load` khi tải cao (PR 13).
 ### PR 12: Workflow 04
 
 **Lý do:** vấn đề 4 và 5 trong DESIGN.md.
-**Trạng thái:** luồng được chốt và code xong ngày 2026-12-30, chờ CI và lab L4.
+**Trạng thái:** đã merge (PR 73). Lab L4 chạy ngày 2026-12-30 từ `rebuild`, cả năm bước đạt.
 
 ```
 check ──→ drain ──→ delete ──→ clean ──→ summary
@@ -879,11 +879,21 @@ Phép so sánh chỉ phát hiện, không tự sửa file: máy có trên Proxmo
 
 `test_scale_in_workflow` chạy các điều kiện `if` của workflow với từng tình huống lỗi giả lập. `tests/rolling_release/scaling.sh` rút máy, nối lại, rút lại khi một máy đã mất, trong lúc có request; và hỏi VIP khi database đóng. `terraform test` kiểm tra xóa máy không làm đổi máy ở lại dù template khác.
 
-**Chưa kiểm chứng:** Terraform thật xóa máy trên Proxmox và lần thử lại sau khi xóa dở; `check_load` với số liệu Prometheus thật; phần Prometheus của `clean`; thời gian chạy.
+**Chưa kiểm chứng trên cụm thật:** xóa dở rồi thử lại; `restore`; `cleanup` của `03` khi cài lỗi; request ghi trong lúc bớt máy; request trong bước 3 đến 5 của lab; `check_load` khi tải đang cao; phép so sánh mới của `05`. Các nhánh lỗi mới chỉ được thử bằng lỗi giả lập.
 
-**Lab L4:** bật cụm → `04` với `backend: 4` trong lúc gửi request → `04` với `backend: 3`, `frontend: 3` → bấm lại cùng số (không xóa gì) → `check_load` lúc rảnh sau khi `03` thêm một máy. Dừng nếu pool còn lại hoặc VIP không khỏe.
+**Kết quả lab L4:**
 
-**Ngay sau PR 12, một PR nhỏ (code xong ngày 2026-12-30, chờ CI):** `05` so sánh file với Proxmox ở đầu job `migrate`, để từ chối trước khi sửa schema thay vì deploy nửa chừng rồi đỏ. Tách riêng vì đổi hành vi của `05`: nay `05` cũng dừng khi không hỏi được Proxmox. Máy đang tắt không bị tính là lệch. Token Proxmox chỉ có ở đúng bước này. `06` chưa cần, vì không thay đổi backend và frontend.
+| Bước | Workflow | Kết quả | Thời gian |
+|---|---|---|---|
+| 1 | `04` `backend: 4`, có gửi request | Chỉ xóa backend-05. 0 lỗi trên 16.030 request GET đọc được lúc đo | 3 phút 4 giây |
+| 2 | `04` `backend: 3`, `frontend: 3`, có gửi request | Chỉ xóa backend-04 và frontend-04. 0 lỗi trên 24.193 request GET, chậm nhất 0,12 giây | 2 phút 56 giây |
+| 3 | `04` cùng số | Không xóa gì; `drain`, `delete`, `restore` bị bỏ qua | 2 phút 37 giây, có 69 giây chờ runner |
+| 4 | `03` `backend: 4` | Chỉ thêm backend-04, máy cũ không khởi động lại; 40 request sau đó chia đều cho 4 máy | Khoảng 3 phút |
+| 5 | `04` `backend: 3`, `check_load` | Chỉ xóa backend-04, không còn ổ đĩa hay file firewall sót lại | 2 phút 53 giây |
+
+Lần đầu của bước 4 treo ở "Set up job" vì Ceph mất quorum, bị hủy khi chưa tạo máy nào, rồi chạy lại. Chỗ tắc nằm ở node3, không ở workflow: một CPU bị ngắt dồn dập từ đường ngắt mà card Ceph `e1000` dùng chung với USB ảo; chưa chứng minh được cái nào trong hai gây ra. Node3 đã đổi hai card Ceph sang `vmxnet3` và gỡ USB ảo; node1 và node2 giữ nguyên để so sánh. Chưa đủ lâu để kết luận là hết lỗi.
+
+**Ngay sau PR 12, một PR nhỏ (đã merge, PR 74):** `05` so sánh file với Proxmox ở đầu job `migrate`, để từ chối trước khi sửa schema thay vì deploy nửa chừng rồi đỏ. Tách riêng vì đổi hành vi của `05`: nay `05` cũng dừng khi không hỏi được Proxmox. Máy đang tắt không bị tính là lệch. Token Proxmox chỉ có ở đúng bước này. `06` chưa cần, vì không thay đổi backend và frontend.
 
 ### PR 13: Vòng lặp autoscale thay webhook
 
@@ -929,6 +939,8 @@ Template chỉ chứa phần mềm, mọi dịch vụ ở trạng thái tắt. C
 **Kiểm tra trước khi gỡ key:** `git grep` không còn lệnh nào dùng `id_ed25519` để vào Proxmox, và 00, 01, 02, 06 đã chạy với key mới. Giữ một phiên root đang mở trên Proxmox trong lúc gỡ.
 **Rủi ro:** Proxmox có thể chỉ cho `root@pam` đặt một số tùy chọn LXC. Đọc tài liệu và thử một LXC trước. Nếu không được, giữ token và ghi rõ giới hạn.
 **Chủ repo tự làm:** tạo user, token và GitHub secret.
+
+**Phát hiện ở lab L4:** cả ba node cùng giữ địa chỉ quản trị `pve_api`, nên địa chỉ này có thể do node khác trả lời và SSH dừng vì khóa không khớp. `01`, `02`, `06` và một bước của `00` bị ảnh hưởng; `03` và `04` chỉ gọi web API nên không. Hướng sửa: SSH đi thẳng vào IP riêng của node, giữ nguyên địa chỉ quản trị. Không tắt kiểm tra khóa.
 
 ### PR 17: Dọn dẹp và tài liệu
 
