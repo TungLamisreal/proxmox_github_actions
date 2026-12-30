@@ -17,7 +17,7 @@
     {
       "id": 4,
       "type": "meowcloud-alertlog-panel",
-      "title": "Autoscaling Alerts & Event Log",
+      "title": "Autoscaling Event Log",
       "gridPos": {
         "x": 0,
         "y": 0,
@@ -30,24 +30,24 @@
       },
       "targets": [
         {
-          "refId": "Pending",
+          "refId": "Backend",
           "datasource": {
             "type": "prometheus",
             "uid": "meow-prom"
           },
-          "expr": "sum(ALERTS{autoscale=\"true\",alertstate=\"pending\"}) or vector(0)",
-          "legendFormat": "Alert · PENDING",
+          "expr": "count(up{job=\"lxc_backends\"} == 1) or vector(0)",
+          "legendFormat": "Backends running",
           "instant": true,
           "range": false
         },
         {
-          "refId": "Firing",
+          "refId": "Frontend",
           "datasource": {
             "type": "prometheus",
             "uid": "meow-prom"
           },
-          "expr": "sum(ALERTS{autoscale=\"true\",alertstate=\"firing\"}) or vector(0)",
-          "legendFormat": "Alert · FIRING",
+          "expr": "count(up{job=\"lxc_frontends\"} == 1) or vector(0)",
+          "legendFormat": "Frontends running",
           "instant": true,
           "range": false
         }
@@ -62,7 +62,7 @@
       "id": 5,
       "type": "bargauge",
       "title": "Backend CPU Usage by Instance",
-      "description": "LXC CPU utilization normalized by allocated CPU quota. Scale-out when pool CPU exceeds 75% for 10 seconds. Unavailable exporters are not treated as 0% usage.",
+      "description": "LXC CPU utilization normalized by allocated CPU quota. Scale-out when pool CPU exceeds 66% for 60 seconds. Unavailable exporters are not treated as 0% usage.",
       "gridPos": {
         "x": 0,
         "y": 10,
@@ -105,7 +105,7 @@
               },
               {
                 "color": "red",
-                "value": 75
+                "value": 66
               }
             ]
           },
@@ -136,7 +136,7 @@
       "id": 6,
       "type": "bargauge",
       "title": "Frontend CPU Usage by Instance",
-      "description": "LXC CPU utilization normalized by allocated CPU quota. Scale-out when pool CPU exceeds 75% for 10 seconds. Unavailable exporters are not treated as 0% usage.",
+      "description": "LXC CPU utilization normalized by allocated CPU quota. Scale-out when pool CPU exceeds 66% for 60 seconds. Unavailable exporters are not treated as 0% usage.",
       "gridPos": {
         "x": 11,
         "y": 10,
@@ -179,7 +179,7 @@
               },
               {
                 "color": "red",
-                "value": 75
+                "value": 66
               }
             ]
           },
@@ -207,6 +207,6 @@
       }
     }
   ],
-  "description": "Three-panel demonstration dashboard: autoscaling alerts and webhook events, backend CPU utilization, and frontend CPU utilization. Newest events first with independent log scrolling.",
-  "version": 2
+  "description": "Three-panel demonstration dashboard: running machines and the log of the autoscale loop, backend CPU utilization, and frontend CPU utilization. Newest events first with independent log scrolling.",
+  "version": 3
 }

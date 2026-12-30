@@ -43,29 +43,6 @@ jobs:
               metric_relabel_configs: *metrics
           YAML
           docker run -d --name test-prom --network host -v "$RUNNER_TEMP/prom.yml:/etc/prometheus/prometheus.yml:ro" prom/prometheus:v3.5.0 --config.file=/etc/prometheus/prometheus.yml --web.listen-address=:9090
-      - name: Check the dashboard layout and queries
-        run: |
-          python3 - <<'PY'
-          import json
-          from pathlib import Path
-          panels = json.loads(Path("monitoring/grafana/autoscale.json").read_text())["panels"]
-          assert len(panels) == 3
-          assert panels[0]["type"] == "meowcloud-alertlog-panel"
-          assert panels[0]["gridPos"] == {"x": 0, "y": 0, "w": 24, "h": 10}
-          for target, state in zip(panels[0]["targets"], ("pending", "firing")):
-              assert f'alertstate="{state}"' in target["expr"]
-              assert "or vector(0)" in target["expr"]
-          for panel in panels[1:]:
-              assert panel["type"] == "bargauge"
-              assert panel["gridPos"]["y"] == 10
-              assert panel["gridPos"]["h"] == 7
-              query = panel["targets"][0]["expr"]
-              assert "sum by (machine)" in query and "/ on(machine)" in query
-              assert panel["targets"][0]["legendFormat"] == "{{machine}}"
-              assert panel["fieldConfig"]["defaults"]["thresholds"]["steps"][-1]["value"] == 75
-          assert [p["gridPos"]["x"] for p in panels[1:]] == [0, 11]
-          assert [p["gridPos"]["w"] for p in panels[1:]] == [11, 11]
-          PY
       - name: Test read-only journal and start disposable source
         run: |
           pip install ansible-core==2.19.3

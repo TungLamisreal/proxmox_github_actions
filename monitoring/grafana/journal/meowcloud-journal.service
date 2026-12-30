@@ -1,5 +1,5 @@
 [Unit]
-Description=Read-only MeowCloud webhook journal for Grafana
+Description=Read-only log of the MeowCloud autoscale loop for Grafana
 After=network.target
 
 [Service]

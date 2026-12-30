@@ -21,6 +21,7 @@ const assert = require('node:assert/strict');
   await page.getByText('200 entries · up to 200 most recent', {exact:true}).waitFor({timeout:30000});
   await page.getByText('backend-05',{exact:true}).waitFor({timeout:30000});
   await page.getByText('frontend-05',{exact:true}).waitFor({timeout:30000});
+  for (const pool of ['Backend','Frontend']) await page.getByTestId('meow-running-' + pool).filter({hasText:/^5$/}).waitFor({timeout:30000});
   const scroll = page.getByTestId('meow-log-scroll');
   assert(await scroll.evaluate(e => e.scrollHeight > e.clientHeight), 'Long log scrolls within panel');
   for (const name of ['backend-05','frontend-05']) {
