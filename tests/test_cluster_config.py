@@ -43,10 +43,11 @@ def test_overlapping_addresses_are_rejected(tmp_path):
         load_cluster(write(tmp_path, data))
 
 
-def test_guest_cannot_take_the_vip(tmp_path):
+@pytest.mark.parametrize("name", ["vip", "runner"])
+def test_guest_cannot_take_a_reserved_address(tmp_path, name):
     data = load_cluster()
-    data["groups"]["observer"]["first_host"] = 100
-    with pytest.raises(ConfigError, match="192.168.150.100"):
+    data["groups"]["observer"]["first_host"] = int(data["network"][name].rsplit(".", 1)[1])
+    with pytest.raises(ConfigError, match=data["network"][name]):
         load_cluster(write(tmp_path, data))
 
 

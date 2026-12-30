@@ -4,7 +4,7 @@ on:
     paths:
       - 'monitoring/grafana/**'
       - 'ansible/roles/observer/**'
-      - 'ansible/playbooks/28-setup-webhook-journal.yml'
+      - 'ansible/playbooks/deploy/autoscaler.yml'
       - '.github/workflows/grafana-ci.yml'
       - '.github/workflows/01-provision-infra.yml'
 permissions:
@@ -69,14 +69,14 @@ jobs:
       - name: Test read-only journal and start disposable source
         run: |
           pip install ansible-core==2.19.3
-          ansible-playbook --syntax-check -i 'localhost,' ansible/playbooks/28-setup-webhook-journal.yml
+          ansible-playbook --syntax-check -i 'localhost,' ansible/playbooks/deploy/autoscaler.yml
           python3 -m unittest discover -s monitoring/grafana/journal -p 'test_*.py' -v
           python3 monitoring/grafana/journal/fixture.py > /tmp/journal-fixture.log 2>&1 &
           sudo mkdir -p /etc/meowcloud-grafana/datasources
-          sudo tee /etc/meowcloud-grafana/datasources/webhook-journal.yaml > /dev/null <<'YAML'
+          sudo tee /etc/meowcloud-grafana/datasources/autoscaler-journal.yaml > /dev/null <<'YAML'
           apiVersion: 1
           datasources:
-            - name: CI Webhook Journal
+            - name: CI Autoscaler Journal
               uid: meow-journal
               type: loki
               access: proxy

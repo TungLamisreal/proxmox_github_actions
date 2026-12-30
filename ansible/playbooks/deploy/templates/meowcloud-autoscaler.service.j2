@@ -1,0 +1,17 @@
+[Unit]
+Description=MeowCloud autoscale loop
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=github-runner
+ExecStart=/usr/bin/python3 /opt/meowcloud-autoscaler/scripts/autoscaler.py --repository {{ autoscaler_repository }} --ref {{ autoscaler_ref }}
+Restart=always
+RestartSec=15
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

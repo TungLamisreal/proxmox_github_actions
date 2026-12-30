@@ -1,0 +1,189 @@
+- name: Install the autoscale loop and its log reader on the runner
+  hosts: localhost
+  connection: local
+  become: true
+  gather_facts: false
+  vars:
+    autoscaler_repository: TungLamisreal/proxmox_github_actions
+    autoscaler_ref: main
+    autoscaler_source: "{{ playbook_dir }}/../../.."
+    autoscaler_cluster: "{{ lookup('ansible.builtin.file', autoscaler_source ~ '/config/cluster.json') | from_json }}"
+  tasks:
+    - name: Create the directories of the loop
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: '0755'
+      loop:
+        - /etc/meowcloud-autoscaler
+        - /opt/meowcloud-autoscaler
+        - /opt/meowcloud-autoscaler/config
+        - /opt/meowcloud-autoscaler/scripts
+        - /opt/meowcloud-autoscaler/scripts/meowcloud
+
+    - name: Install the loop, its modules and the cluster description
+      ansible.builtin.copy:
+        src: "{{ autoscaler_source }}/{{ item }}"
+        dest: "/opt/meowcloud-autoscaler/{{ item }}"
+        mode: '0644'
+      loop:
+        - config/cluster.json
+        - scripts/autoscaler.py
+        - scripts/meowcloud/__init__.py
+        - scripts/meowcloud/capacity.py
+        - scripts/meowcloud/config.py
+        - scripts/meowcloud/inventory.py
+        - scripts/meowcloud/runner.py
+        - scripts/meowcloud/scaling.py
+        - scripts/meowcloud/state.py
+      notify: Restart the loop if it is running
+
+    - name: Install the service without starting it
+      ansible.builtin.template:
+        src: meowcloud-autoscaler.service.j2
+        dest: /etc/systemd/system/meowcloud-autoscaler.service
+        mode: '0644'
+      notify: Restart the loop if it is running
+
+    - name: Load the service definition
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+
+    - name: Create the account of the log reader
+      ansible.builtin.user:
+        name: meow-journal
+        system: true
+        create_home: false
+        shell: /usr/sbin/nologin
+        groups: systemd-journal
+        append: true
+
+    - name: Create the private directory of the log reader
+      ansible.builtin.file:
+        path: /etc/meowcloud-journal
+        state: directory
+        owner: root
+        group: meow-journal
+        mode: '0750'
+
+    - name: Generate the token between Grafana and the log reader once
+      ansible.builtin.shell: |
+        umask 077
+        python3 -c 'import secrets; print(secrets.token_hex(32))' > /etc/meowcloud-journal/token
+      args:
+        creates: /etc/meowcloud-journal/token
+      no_log: true
+
+    - name: Read the token between Grafana and the log reader
+      ansible.builtin.slurp:
+        src: /etc/meowcloud-journal/token
+      register: autoscaler_journal_token
+      no_log: true
+
+    - name: Let the log reader serve only the log of the loop
+      ansible.builtin.copy:
+        dest: /etc/meowcloud-journal/config.json
+        owner: root
+        group: meow-journal
+        mode: '0640'
+        content: "{{ {'bind': autoscaler_cluster.network.runner, 'unit': 'meowcloud-autoscaler.service', 'token': (autoscaler_journal_token.content | b64decode | trim)} | to_nice_json }}"
+      no_log: true
+      notify: Restart the log reader
+
+    - name: Create the program directory of the log reader
+      ansible.builtin.file:
+        path: /opt/meowcloud-journal
+        state: directory
+        mode: '0755'
+
+    - name: Install the log reader
+      ansible.builtin.copy:
+        src: "{{ autoscaler_source }}/monitoring/grafana/journal/{{ item.name }}"
+        dest: "{{ item.directory }}/{{ item.name }}"
+        mode: '0644'
+      loop:
+        - {name: server.py, directory: /opt/meowcloud-journal}
+        - {name: meowcloud-journal.service, directory: /etc/systemd/system}
+      notify: Restart the log reader
+
+    - name: Enable and start the log reader
+      ansible.builtin.systemd_service:
+        name: meowcloud-journal
+        daemon_reload: true
+        enabled: true
+        state: started
+
+    - name: Apply configuration changes now
+      ansible.builtin.meta: flush_handlers
+  handlers:
+    - name: Restart the loop if it is running
+      ansible.builtin.command:
+        argv: [systemctl, try-restart, meowcloud-autoscaler]
+      changed_when: true
+
+    - name: Restart the log reader
+      ansible.builtin.systemd_service:
+        name: meowcloud-journal
+        state: restarted
+        daemon_reload: true
+
+- name: Let Grafana read the log of the loop
+  hosts: monitoring
+  become: true
+  gather_facts: false
+  vars:
+    autoscaler_cluster: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../../../config/cluster.json') | from_json }}"
+    autoscaler_journal_url: "http://{{ autoscaler_cluster.network.runner }}:5011"
+    autoscaler_journal_header: "Bearer {{ hostvars['localhost'].autoscaler_journal_token.content | b64decode | trim }}"
+  tasks:
+    - name: Look for Grafana
+      ansible.builtin.stat:
+        path: /etc/meowcloud-grafana/datasources
+      register: autoscaler_grafana
+
+    - name: Require Grafana
+      ansible.builtin.assert:
+        that: autoscaler_grafana.stat.isdir | default(false)
+        fail_msg: "Install Grafana through deploy/monitoring.yml first."
+
+    - name: Require the log reader to answer this machine
+      ansible.builtin.uri:
+        url: "{{ autoscaler_journal_url }}/ready"
+        headers:
+          Authorization: "{{ autoscaler_journal_header }}"
+        use_proxy: false
+      no_log: true
+
+    - name: Remove the datasource of the old webhook, which uses the same identifier
+      ansible.builtin.file:
+        path: /etc/meowcloud-grafana/datasources/webhook-journal.yaml
+        state: absent
+      notify: Restart Grafana
+
+    - name: Install the datasource
+      ansible.builtin.copy:
+        dest: /etc/meowcloud-grafana/datasources/autoscaler-journal.yaml
+        owner: root
+        group: meow-grafana
+        mode: '0640'
+        content: |
+          apiVersion: 1
+          datasources:
+            - name: MeowCloud Autoscaler Journal
+              uid: meow-journal
+              type: loki
+              access: proxy
+              url: "{{ autoscaler_journal_url }}"
+              editable: false
+              jsonData:
+                httpHeaderName1: Authorization
+                timeout: 6
+              secureJsonData:
+                httpHeaderValue1: "{{ autoscaler_journal_header }}"
+      no_log: true
+      notify: Restart Grafana
+  handlers:
+    - name: Restart Grafana
+      ansible.builtin.systemd_service:
+        name: meowcloud-grafana
+        state: restarted
