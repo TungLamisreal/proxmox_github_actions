@@ -85,7 +85,7 @@
 | | 13 | **Vòng lặp tự scale** thay webhook → lab L5 | Xong (PR 76), lab L5 đạt |
 | Hoàn thiện | Lab | Đổi card mạng cả ba node sang `vmxnet3`, bỏ USB (không có code) | Xong, đã thử tải |
 | | 14 | Keepalived theo dõi HAProxy | Xong (PR 78); thử trên cụm thật ở L6 |
-| | 14b | Giữ sẵn kết nối: Nginx → backend → database, rồi đo lại CPU của LB | Code xong, chờ CI; chưa đo trên cụm |
+| | 14b | Giữ sẵn kết nối: Nginx → backend → database, rồi đo lại CPU của LB | CI xanh (PR 79); chưa đo trên cụm |
 | | 15 | **Workflow 00** | Chưa làm |
 | | 16 | Siết quyền truy cập Proxmox → lab L6 | Chưa làm |
 | | 17 | Dọn dẹp và tài liệu | Chưa làm |
@@ -1230,7 +1230,19 @@ Tối đa 5 backend × 2 × 4 = 40 kết nối. Repo không đặt `max_connecti
 - `upgrade.sh`: Nginx thật còn giữ kết nối tới backend sau khi hết tải.
 - `scaling.sh`: đoạn giả lập mất database phải ngắt cả kết nối đang giữ, vì chỉ cấm kết nối mới thì app vẫn chạy bằng kết nối cũ.
 
-**Đã kiểm chứng trên Windows:** 11 tình huống với một server PostgreSQL giả. Code cũ mở 200 kết nối cho 200 request, code mới mở 4. **Chưa kiểm chứng:** PostgreSQL và Gunicorn thật (chờ CI), CPU của LB và database (chờ đo trên cụm), hai worker có nhận việc đều nhau không khi Nginx giữ kết nối.
+**Đã kiểm chứng trong container** (PR 79, commit `8b642b3`, [CI](https://github.com/TungLamisreal/proxmox_github_actions/actions/runs/52859690202) và [workflow 05](https://github.com/TungLamisreal/proxmox_github_actions/actions/runs/52859690158) đều xanh)
+
+| Kiểm tra | Kết quả |
+|---|---|
+| 300 request, 32 client cùng lúc, một backend | 7 kết nối database còn mở, mức cho phép là dưới 20 |
+| Kết nối bị cắt lúc rảnh, database sập rồi lên lại | Không request nào lỗi |
+| Lệnh ghi mất kết nối giữa chừng | `503`, không có dòng nào được ghi |
+| Database mất mạng | `503` sau 3,4 giây |
+| Hai request cách nhau 65 giây | Đi chung một kết nối tới backend |
+| Nâng cấp dưới tải | 15.948 request, 0 lỗi; sau đó Nginx giữ 16 kết nối rảnh tới backend |
+| Thêm và bớt máy dưới tải | 29.448 request, 0 lỗi |
+
+**Chưa kiểm chứng:** CPU của LB và database có giảm không, và hai worker có nhận việc đều nhau không khi Nginx giữ kết nối. Cả hai phải đo trên cụm. Số request trong CI không dùng để so tốc độ: các lần chạy dài khác nhau và bộ tải tự nghỉ giữa các request.
 
 ### PR 15: Workflow 00
 
