@@ -83,9 +83,9 @@
 | Autoscale | 11 | **Workflow 03** | Xong, đã chạy thật |
 | | 12 | **Workflow 04** → lab L4 | Xong (PR 73, 74), lab L4 đạt |
 | | 13 | **Vòng lặp tự scale** thay webhook → lab L5 | Xong (PR 76), lab L5 đạt |
-| Hoàn thiện | 14 | Keepalived theo dõi HAProxy | Chưa làm |
-| | Lab | Đổi card mạng cả ba node sang `vmxnet3`, bỏ USB (không có code) | Chưa làm |
-| | 14b | Connection pool cho backend | Chưa làm |
+| Hoàn thiện | Lab | Đổi card mạng cả ba node sang `vmxnet3`, bỏ USB (không có code) | Xong, đã thử tải |
+| | 14 | Keepalived theo dõi HAProxy | Xong (PR 78); thử trên cụm thật ở L6 |
+| | 14b | Giữ sẵn kết nối: Nginx → backend → database, rồi đo lại CPU của LB | Chưa làm |
 | | 15 | **Workflow 00** | Chưa làm |
 | | 16 | Siết quyền truy cập Proxmox → lab L6 | Chưa làm |
 | | 17 | Dọn dẹp và tài liệu | Chưa làm |
@@ -1063,11 +1063,66 @@ Sau L5 vòng lặp để tắt. Chỉ bật lâu dài sau khi merge cuối, cài
 
 ### PR 14: Keepalived theo dõi HAProxy
 
-**Lý do:** vấn đề 7 trong DESIGN.md.
-**File:** role `loadbalancer`, Vault.
-**Đổi hành vi:** mất HAProxy thì priority giảm đủ để VIP chuyển node. `auth_pass` chuyển vào Vault với giá trị mới, vì giá trị cũ đã nằm trong lịch sử public.
-**Lưu ý:** HAProxy do workflow 06 cấu hình. Nếu luôn bật kiểm tra thì cả hai LB bị giảm priority ngay sau khi chạy 01. Chỉ bật khi HAProxy đã được cấu hình.
-**Test:** nội dung cấu hình khi có và không có HAProxy. Failover trên lab ở L6.
+**Lý do:** vấn đề 7 trong DESIGN.md. Ví dụ: lb-01 giữ VIP và HAProxy ở đó chết. Keepalived chỉ hỏi Nginx, thấy còn sống nên giữ VIP. App mất đường tới database dù HAProxy trên lb-02 vẫn khỏe.
+
+**Đổi hành vi**
+
+| | Trước | Sau |
+|---|---|---|
+| HAProxy trên LB giữ VIP chết | VIP đứng yên | LB đó còn 80 điểm, thấp hơn 90, VIP sang LB kia |
+| Mật khẩu Keepalived | Nằm trong code, đã lộ trong lịch sử Git | Giá trị mới trong Vault, `vault_keepalived_password` |
+| Địa chỉ VIP trong role | Viết cứng | Lấy từ `cluster.json` |
+
+**Khi nào thì kiểm tra HAProxy:** `keepalived.conf` do role `loadbalancer` ghi, qua `app.yml` ở 01, 03 và 04. HAProxy do 06 cài. Vì vậy file cấu hình luôn giống nhau, còn script `check_haproxy.sh` tự hỏi lúc chạy:
+
+```
+haproxy.cfg có mục postgres_primary chưa?
+   ├ chưa → đạt, vì 06 chưa chạy
+   └ rồi  → tiến trình haproxy còn sống? còn: đạt / mất: trừ 20 điểm
+```
+
+Chạy lại 01, 03, 04 không làm mất phần kiểm tra, và 06 không cần biết Keepalived. PR 15 cài sẵn HAProxy vào template cũng không gây báo nhầm. Unit test render đúng template của 06 rồi đưa cho script, nên đổi tên mục đó ở một bên sẽ làm CI đỏ.
+
+**Các quyết định**
+- **VIP quay về sau 5 lần kiểm tra đạt, cách nhau 2 giây.** Mỗi lần VIP đổi máy thì kết nối đang mở bị đứt, nên không quay về ngay.
+- **Máy vừa bật không cần cấu hình thêm.** HAProxy chưa chạy ở lần kiểm tra đầu thì bị trừ điểm ngay và phải đạt 5 lần. HAProxy đã chạy thì lb-01 lấy lại VIP sau khoảng 3,6 giây; HAProxy hỏi database mỗi 2 giây nên thường đã biết primary trước đó.
+- **Đã bỏ `init_fail`:** CI cho thấy nó không có tác dụng. Keepalived đọc `track_script` sau cùng và đặt lại trạng thái ban đầu của script (`alloc_track_script` trong `vrrp_track.c`, từ 2.2.7 tới bản mới nhất).
+- **Không dùng `nopreempt`:** nó cũng ngăn lb-02 lấy VIP khi lb-01 chỉ bị trừ điểm.
+- **Không có primary thì VIP đứng yên:** LB kia cũng thấy đúng các database đó, chuyển không giúp gì.
+- **Mật khẩu đúng 8 ký tự**, vì Keepalived bỏ phần sau ký tự thứ 8. Nó đi dạng chữ thường trong mạng: tránh cấu hình nhầm, không chặn được kẻ tấn công.
+
+**Chấp nhận:** Nginx của lb-01 và HAProxy của lb-02 cùng chết thì VIP ở lại lb-01 và web hỏng. Đây là hai lỗi cùng lúc.
+
+**File:** role `loadbalancer`, `ansible/group_vars/loadbalancers/vault.yml`, `tests/test_ansible_roles.py`, `tests/rolling_release/failover.sh`, `ci.yml`. Không chạm `apps/**`.
+
+**Test**
+
+| Tầng | Kiểm tra |
+|---|---|
+| Unit | Nguồn của VIP và mật khẩu, máy giữ VIP theo từng tổ hợp hỏng, kết quả của script ở bốn trạng thái |
+| CI, `failover.sh` với Keepalived và HAProxy thật | 01 → 06 → 01; dừng, bật lại; dừng cả hai; giết đột ngột; khởi động lại lb-01 khi có và không có HAProxy; hai LB khác mật khẩu |
+| Lab L6 | Chuyển VIP trên cụm thật |
+
+- [x] Unit test và code
+- [x] Chủ repo tạo file Vault. Thiếu file này thì test đỏ, và 01, 03, 04 dừng ở bước cấu hình LB
+- [x] CI lần 1 đỏ (run 52846271599): image test thiếu `procps` nên không có `/bin/kill`, HAProxy không reload được. Chỉ sửa image test; image thật dựng từ `debian-12-standard`
+- [x] CI lần 2 xanh (run 52850296402), số đo trong container:
+
+| Tình huống | Đo được |
+|---|---|
+| Dừng HAProxy trên LB giữ VIP | Cổng 5432 đóng 5,7 giây; lần thử thứ hai VIP chuyển sau 6,8 giây |
+| Bật lại HAProxy | VIP quay về sau khoảng 11 giây |
+| Dừng cả hai HAProxy | VIP về lb-01, web vẫn phục vụ |
+| HAProxy bị giết đột ngột | systemd bật lại, VIP không đổi máy |
+| lb-01 khởi động lại, không có HAProxy | VIP ở lại lb-02 |
+| lb-01 khởi động lại, có HAProxy | VIP về sau 3,8 giây, cổng 5432 trả lời ngay |
+| Hai LB khác mật khẩu | Cả hai cùng giữ VIP; chạy lại playbook cho cả hai thì còn một |
+
+Kịch bản này không có database thật phía sau, nên chưa đo thời gian app ghi lại được.
+
+**Kiểm tra trước khi tin L6:** luật `sg_lb` nằm trong Proxmox, không có trong repo, nên chưa biết hai LB có nghe được nhau không. Khi cụm bật, xem `ip -4 address show eth0` trên cả hai LB: VIP chỉ được nằm trên một máy. Nếu cả hai cùng có thì phải sửa firewall trước.
+
+**Hoàn tác:** revert PR rồi chạy lại `app.yml` cho LB.
 
 ### Việc lab: đổi card mạng cả ba node
 
@@ -1081,9 +1136,11 @@ Sau L5 vòng lặp để tắt. Chỉ bật lâu dài sau khi merge cuối, cài
 
 **Hai sự cố ngày 2026-12-30:** `nic3` của node3 làm Ceph treo; ở lab L5, node2 rớt khỏi đường chính của cụm (đi qua `nic0`) khoảng 6 giây khi có tải mạng. Bộ đếm lỗi của card đều bằng 0, nên `e1000` mới là nghi phạm, chưa phải kết luận.
 
-**Khi nào:** sau PR 14, trước PR 14b, vì đo connection pool cần tải mạng. Chọn lúc không có workflow nào chạy và vòng lặp autoscale đang tắt.
+Bảng trên là trạng thái trước khi đổi.
 
-**Thứ tự:** node2 → node3 → node1. node1 làm cuối vì đang giữ CT120, LB chính và observer. Mỗi lần một node; node trước ổn mới sang node sau.
+**Khi nào:** ban đầu xếp sau PR 14. Đã làm sớm hơn, ngày 2026-12-31, vì cả ba node đang tắt sẵn nên không cần các bước chuẩn bị bên dưới. Các bước này dành cho lúc cụm đang chạy.
+
+**Thứ tự khi cụm đang chạy:** node2 → node3 → node1. node1 làm cuối vì đang giữ CT120, LB chính và observer. Mỗi lần một node; node trước ổn mới sang node sau.
 
 Với mỗi node:
 1. Ceph `HEALTH_OK`, đủ 3 node, đủ 3 etcd, bản sao database không trễ.
@@ -1096,14 +1153,62 @@ Với mỗi node:
 **Hoàn tác:** tắt node, chép lại file `.vmx` dự phòng, bật lên.
 **Dừng nếu:** node không vào lại cụm, Ceph không về `HEALTH_OK`, hoặc database không còn primary.
 
-### PR 14b: Connection pool cho backend
+**Kết quả ngày 2026-12-31**
 
-**Lý do:** mỗi request có hỏi database đang mở một kết nối mới. Ở lab L5, db-01 lên 89% CPU trong khi backend mới 15%, nên thêm backend không giúp gì cho loại tải này.
-**File:** `apps/backend/`.
-**Đổi hành vi:** mỗi worker giữ lại một kết nối và dùng cho request sau. 3 backend giữ 6 kết nối, 5 backend giữ 10.
-**Trường hợp phải xử lý:** kết nối đã chết vì failover, hoặc vì HAProxy cắt kết nối rảnh sau 60 giây. App phải mở lại, không trả lỗi cho khách; lệnh ghi không được tự chạy lại nếu không chắc lần trước đã hỏng.
-**Test:** kết nối được dùng lại, kết nối chết khi rảnh, primary đổi máy, giao dịch lỗi không để lại trạng thái cho request sau.
-**Đo lại:** cùng kiểu tải trước và sau khi sửa, ít kết nối mới hơn lần đo ở L5. Có số đo rồi mới quyết định `least_conn` cho Nginx và thêm CPU cho LB.
+| Kiểm tra | Kết quả |
+|---|---|
+| Card | 12/12 là `vmxnet3`, đúng tên và IP, 0 lỗi, không dùng chung đường ngắt; USB ảo đã hết |
+| Cụm | Hai đường đều `connected`, Ceph `HEALTH_OK` |
+| Database và app | db-01 là leader, db-02 trễ 0 MB, app trả `200` qua VIP từ cả 3 backend |
+
+*Thử tải 3 phút:* kiểu tải của lần thứ tư ở L5, 8 luồng như lúc node2 rớt, nửa sau tăng lên 12. node2 và node3 nhận khoảng 9.500 gói mỗi giây ở `nic0`.
+
+| | L5, `e1000` | Lần này, `vmxnet3` |
+|---|---|---|
+| node2 | Rớt khoảng 6 giây, 9 giây sau khi bật tải | Không rớt |
+| etcd đổi leader | Vài lần | 0 |
+| Request thử qua VIP | Một lần `503` | 342 lần, 0 lỗi, chậm nhất 0,21 giây |
+
+**Giới hạn:** một lần chạy êm là dấu hiệu tốt, chưa chứng minh `e1000` là nguyên nhân. Ở L5, ba lần tải trước cũng không làm node2 rớt.
+
+**Bản dự phòng:** `Node1.vmx.before-vmxnet3`, `Node2.vmx.before-vmxnet3`, `Node3.vmx.before-vmxnet3-all`, nằm cạnh file `.vmx` của từng node. File `.vmx` dùng kiểu xuống dòng CRLF; `sed` của Git Bash làm mất nó, nên phải sửa theo byte.
+
+*Ping trên `10.40.40.0/26` luôn mất gói* vì firewall của Proxmox không có luật ICMP cho mạng backup. Không liên quan tới card.
+
+### PR 14b: Giữ sẵn kết nối từ Nginx tới database
+
+**Lý do:** mỗi request đang mở kết nối mới ở cả hai chặng, và cả hai đều đi qua máy LB có 1 CPU.
+
+```
+khách → Nginx ──(1)──→ backend ──(2)──→ HAProxy → database
+        └────── cùng trên máy LB ───────┘
+```
+
+| Chặng | Vì sao mở kết nối mới | Số đo ở L5 |
+|---|---|---|
+| (1) Nginx → backend | Nginx có `keepalive 32`, nhưng Gunicorn đang chạy worker `sync` mặc định, loại này đóng kết nối sau mỗi câu trả lời | LB 92% CPU, backend 47% |
+| (2) Backend → database | `db_connection()` trong `app.py` gọi `psycopg2.connect` mỗi lần | db-01 89% CPU, backend 15% |
+
+Chưa đo chặng (1) góp bao nhiêu vào 92% của LB. Vì LB và database nghẽn trước backend, tự thêm backend chưa giúp phục vụ được nhiều khách hơn.
+
+**File:** `apps/backend/`. Terraform của LB chỉ khi bước 4 cho thấy cần.
+**Đổi hành vi:** Gunicorn dùng worker `gthread` để giữ kết nối với Nginx; backend giữ lại kết nối database và dùng cho request sau. Hai việc thiết kế chung: số kết nối cần giữ = số backend × số worker × số luồng, tính ở 5 backend và phải nhỏ hơn `max_connections` của PostgreSQL. Số luồng chốt khi bắt đầu PR.
+
+**Thứ tự, đo sau mỗi bước bằng cùng một kiểu tải:**
+1. Đo hiện trạng: request mỗi giây, độ trễ, CPU của LB, backend và database.
+2. Đổi worker của Gunicorn và giữ kết nối database.
+3. Đo lại như bước 1.
+4. LB vẫn nghẽn trước backend thì tăng LB từ 1 lên 2 CPU, rồi đo lại. Không tăng trước, vì sẽ che mất nguyên nhân.
+
+**Trường hợp phải xử lý:**
+- Kết nối database đã chết vì failover, hoặc vì HAProxy cắt kết nối rảnh sau 60 giây: app mở lại, không trả lỗi cho khách. Lệnh ghi không được tự chạy lại nếu không chắc lần trước đã hỏng.
+- Backend đóng kết nối rảnh đúng lúc Nginx gửi request: thời gian giữ của backend phải dài hơn của Nginx.
+- Hai luồng không được dùng chung một kết nối database cùng lúc.
+
+**Test:** kết nối được dùng lại ở cả hai chặng, kết nối chết khi rảnh, primary đổi máy, nhiều luồng cùng lúc, giao dịch lỗi không để lại trạng thái cho request sau.
+**Chưa làm:** `least_conn` cho Nginx, vì ở L5 request đã chia đều cho các backend.
+**Tùy chọn, không bắt buộc:** cho cả hai LB cùng làm việc bằng hai VIP, một cho web và một cho database, mỗi LB giữ một VIP và dự phòng cho VIP kia. Cách này tăng sức chứa chứ không tăng độ sẵn sàng: một LB chết thì máy còn lại vẫn gánh hết. Chỉ xem xét nếu bước 4 cho thấy LB vẫn nghẽn.
+**Xong khi:** có bảng số đo trước và sau. Nếu backend trở thành chỗ nghẽn đầu tiên thì thử lại vòng lặp tự scale bằng tải thật qua VIP, việc L5 chưa làm được.
 
 ### PR 15: Workflow 00
 
@@ -1150,7 +1255,7 @@ Chủ repo bật cụm khi được báo, và tự chạy hoặc duyệt từng 
 | L3 | PR 10 | 05 deploy, rồi deploy image lỗi để thử rollback | VIP không khỏe sau rollback |
 | L4 | PR 12 | 03 rồi 04. Cố ý gây lỗi healthcheck để thử `compensate` | Pool cũ hoặc VIP không khỏe |
 | L5 | PR 13 | Tạo tải thật, xem hệ thống tự thêm rồi tự bớt máy | Vòng lặp gọi sai pool hoặc gọi lặp |
-| L6 | PR 16 | Dừng HAProxy xem VIP chuyển. Chạy trọn 02 → 00 → 01 → 06 → 05 → 03/04 | Bất kỳ bước nào đỏ |
+| L6 | PR 16 | Xem VIP chỉ nằm trên một LB, rồi dừng HAProxy xem VIP chuyển. Chạy trọn 02 → 00 → 01 → 06 → 05 → 03/04 | Bất kỳ bước nào đỏ |
 
 **Chuẩn bị L1, làm một lần**
 1. Dừng `meowcloud-webhook.service`.

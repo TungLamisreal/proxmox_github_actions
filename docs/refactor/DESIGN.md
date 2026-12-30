@@ -218,6 +218,8 @@ Sau 01, `/` là trang mặc định của Nginx. Giao diện MeowCloud chỉ có
 | 06 etcd | Dịch vụ etcd trên ba máy | Không đủ thành viên khỏe | `etcdctl endpoint health` | Fail-closed, tự chạy `diagnose`; sửa rồi chạy lại | Thủ công |
 | 06 patroni | Ổ dữ liệu, container Patroni | Ổ có dữ liệu lạ, DB không lên | Dấu sở hữu trên ổ, `/readiness` | Fail-closed, không xóa dữ liệu, tự chạy `diagnose` | Thủ công |
 | 06 proxy | HAProxy trên hai LB | Cấu hình sai | `haproxy -c` trước khi thay file | Fail-closed, giữ cấu hình cũ | Thủ công |
+| Keepalived, lúc đang chạy | Máy giữ VIP | HAProxy hoặc Nginx chết | Script hỏi mỗi 2 giây, hỏng 2 lần liên tiếp | Chuyển VIP sang LB kia, quay về khi dịch vụ ổn định lại | Tự động |
+| 01, 03, 04: cấu hình LB | Mật khẩu Keepalived | Một LB không nhận được mật khẩu mới, cả hai cùng giữ VIP | Ansible báo đỏ đúng máy đó | Fail-closed: sửa máy đó rồi chạy lại workflow | Thủ công |
 | 06 application-database | User, database, `meowcrud.json` | SQL lỗi giữa chừng | Mã lỗi `psql`, `initialized: false` | Fail-closed; chạy lại dùng đúng mật khẩu đã lưu | Thủ công |
 | 05 migrate, bước đầu | Không | File lệch với Proxmox, không hỏi được Proxmox | `check_machines.py` | Fail-closed trước khi sửa schema | Thủ công: xử lý 03 hoặc 04 dở dang trước |
 | 05 migrate | Schema DB | Migration lỗi | Mã lỗi của lệnh `migrate` | Fail-closed, forward-fix | Thủ công |

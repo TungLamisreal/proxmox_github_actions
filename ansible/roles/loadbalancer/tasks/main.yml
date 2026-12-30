@@ -34,11 +34,17 @@
   ansible.builtin.command: /usr/sbin/nginx -t
   changed_when: false
 
-- name: Configure Keepalived for VIP 192.168.150.100
+- name: Install the HAProxy check of Keepalived
+  ansible.builtin.copy:
+    src: check_haproxy.sh
+    dest: /etc/keepalived/check_haproxy.sh
+    mode: '0755'
+
+- name: Configure Keepalived for the virtual address
   ansible.builtin.template:
     src: keepalived.conf.j2
     dest: /etc/keepalived/keepalived.conf
-    mode: '0644'
+    mode: '0600'
   notify: Restart Keepalived
 
 - name: Ensure LB and monitoring services are enabled and started

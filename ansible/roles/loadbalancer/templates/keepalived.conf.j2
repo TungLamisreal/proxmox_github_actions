@@ -5,6 +5,13 @@ vrrp_script chk_nginx {
     fall 2
     rise 2
 }
+vrrp_script chk_haproxy {
+    script "/etc/keepalived/check_haproxy.sh /etc/haproxy/haproxy.cfg"
+    interval 2
+    weight -20
+    fall 2
+    rise 5
+}
 vrrp_instance VI_MEOW_LB {
     state {{ keepalived_state | default('BACKUP') }}
     interface eth0
@@ -13,12 +20,13 @@ vrrp_instance VI_MEOW_LB {
     advert_int 1
     authentication {
         auth_type PASS
-        auth_pass MeowLB100
+        auth_pass {{ vault_keepalived_password }}
     }
     virtual_ipaddress {
-        192.168.150.100/24
+        {{ loadbalancer_vip }}/24
     }
     track_script {
         chk_nginx
+        chk_haproxy
     }
 }
