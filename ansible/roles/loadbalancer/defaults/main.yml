@@ -1,1 +1,2 @@
 loadbalancer_server_pattern: '(?m)^(    server {{ hostvars[inventory_hostname].ansible_host | regex_escape }}:\d+ [^;]*?)(?: down)?;$'
+loadbalancer_vip: "{{ (lookup('ansible.builtin.file', role_path ~ '/../../../config/cluster.json') | from_json).network.vip }}"

@@ -1,6 +1,10 @@
 import configparser
+import json
+import os
 from pathlib import Path
 import re
+import shutil
+import subprocess
 
 import pytest
 import yaml
@@ -97,13 +101,87 @@ def test_broken_application_is_reported_within_a_minute(pool):
     assert checks and all(task["retries"] * (task["ansible.builtin.uri"]["timeout"] + task["delay"]) <= 60 for task in checks)
 
 
+def keepalived(**variables):
+    return render("loadbalancer/templates/keepalived.conf.j2", 3,
+                  **{"loadbalancer_vip": "192.0.2.10", "vault_keepalived_password": "testpass", **variables})
+
+
 def test_keepalived_uses_the_priority_from_the_inventory():
-    template = "loadbalancer/templates/keepalived.conf.j2"
-    master = render(template, 3, keepalived_state="MASTER", keepalived_priority=100)
-    backup = render(template, 3)
+    master = keepalived(keepalived_state="MASTER", keepalived_priority=100)
+    backup = keepalived()
     assert "state MASTER" in master and "priority 100" in master
     assert "state BACKUP" in backup and "priority 90" in backup
-    assert load_cluster()["network"]["vip"] + "/24" in master
+
+
+def test_keepalived_takes_the_address_and_the_password_from_their_only_source():
+    config = keepalived()
+    assert re.findall(r"^\s+auth_pass (.*)$", config, re.M) == ["testpass"]
+    assert re.search(r"virtual_ipaddress \{\s+(\S+)\s+\}", config)[1] == "192.0.2.10/24"
+    environment = Environment(undefined=StrictUndefined)
+    environment.filters["from_json"] = json.loads
+    environment.globals["lookup"] = lambda plugin, path: Path(path).read_text(encoding="utf-8")
+    source = load(ROLES / "loadbalancer/defaults/main.yml")["loadbalancer_vip"]
+    assert environment.from_string(source).render(role_path=str(ROLES / "loadbalancer")) == load_cluster()["network"]["vip"]
+
+
+def checks_of(config):
+    checks = {name: dict(re.findall(r"^\s+(\w+) ?(.*)$", body, re.M))
+              for name, body in re.findall(r"^vrrp_script (\w+) \{\n(.*?)^\}", config, re.M | re.S)}
+    tracked = re.search(r"track_script \{(.*?)\}", config, re.S)[1].split()
+    assert sorted(tracked) == sorted(checks)
+    return checks
+
+
+def vip_holder(*failures):
+    inventory = render_inventory(load_cluster(), 3, 3)
+    points = {name: int(priority) for name, priority in re.findall(r"^(lb-\d+) .*keepalived_priority=(\d+)", inventory, re.M)}
+    checks = checks_of(keepalived())
+    for machine, service in failures:
+        points[machine] += int(checks[f"chk_{service}"]["weight"])
+    assert len(set(points.values())) == len(points)
+    return max(points, key=points.get)
+
+
+@pytest.mark.parametrize("failures, holder", [
+    ([], "lb-01"),
+    ([("lb-01", "haproxy")], "lb-02"),
+    ([("lb-01", "nginx")], "lb-02"),
+    ([("lb-01", "nginx"), ("lb-01", "haproxy")], "lb-02"),
+    ([("lb-02", "haproxy")], "lb-01"),
+    ([("lb-01", "haproxy"), ("lb-02", "haproxy")], "lb-01"),
+    ([("lb-01", "nginx"), ("lb-02", "nginx")], "lb-01"),
+])
+def test_the_address_moves_to_the_load_balancer_that_still_works(failures, holder):
+    assert vip_holder(*failures) == holder
+
+
+def test_haproxy_must_prove_that_it_works_before_the_address_returns():
+    check = checks_of(keepalived())["chk_haproxy"]
+    assert "init_fail" in check
+    assert int(check["interval"]) * int(check["rise"]) == 10
+
+
+@pytest.mark.parametrize("configured, running, healthy", [
+    (None, False, True), ("package default", False, True), ("workflow 06", True, True), ("workflow 06", False, False)])
+def test_haproxy_is_only_checked_after_workflow_06(tmp_path, configured, running, healthy):
+    config = tmp_path / "haproxy.cfg"
+    if configured:
+        hosts = {name: {"ansible_host": address(load_cluster(), "database", index)} for index, name in enumerate(["db-01", "db-02"])}
+        template = Environment(loader=FileSystemLoader(ROLES), undefined=StrictUndefined, trim_blocks=True).get_template(
+            "database_proxy/templates/haproxy.cfg.j2")
+        text = template.render(groups={"databases": list(hosts)}, hostvars=hosts) if configured == "workflow 06" else "global\n    daemon\n"
+        config.write_text(text, encoding="utf-8", newline="\n")
+    killall = tmp_path / "killall"
+    killall.write_text(f'#!/bin/sh\n[ "$*" = "-0 haproxy" ] && exit {0 if running else 1}\nexit 2\n', encoding="utf-8", newline="\n")
+    killall.chmod(0o755)
+    result = subprocess.run([shutil.which("sh"), str(ROLES / "loadbalancer/files/check_haproxy.sh"), str(config)],
+                            env={**os.environ, "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}"}, capture_output=True, text=True)
+    assert (result.returncode, result.stderr) == (0 if healthy else 1, "")
+
+
+def test_keepalived_password_is_stored_encrypted():
+    vault = ANSIBLE / "group_vars/loadbalancers/vault.yml"
+    assert vault.read_text(encoding="utf-8").startswith("$ANSIBLE_VAULT;")
 
 
 @pytest.mark.parametrize("initialized", [True, False])
