@@ -1085,7 +1085,8 @@ Chạy lại 01, 03, 04 không làm mất phần kiểm tra, và 06 không cần
 
 **Các quyết định**
 - **VIP quay về sau 5 lần kiểm tra đạt, cách nhau 2 giây.** Mỗi lần VIP đổi máy thì kết nối đang mở bị đứt, nên không quay về ngay.
-- **`init_fail`:** máy vừa bật bị coi là chưa khỏe cho tới khi HAProxy chứng minh được. Không có nó, lb-01 có thể lấy lại VIP trước khi HAProxy biết máy nào là primary.
+- **Máy vừa bật không cần cấu hình thêm.** HAProxy chưa chạy ở lần kiểm tra đầu thì bị trừ điểm ngay và phải đạt 5 lần. HAProxy đã chạy thì lb-01 lấy lại VIP sau khoảng 3,6 giây; HAProxy hỏi database mỗi 2 giây nên thường đã biết primary trước đó.
+- **Đã bỏ `init_fail`:** CI cho thấy nó không có tác dụng. Keepalived đọc `track_script` sau cùng và đặt lại trạng thái ban đầu của script (`alloc_track_script` trong `vrrp_track.c`, từ 2.2.7 tới bản mới nhất).
 - **Không dùng `nopreempt`:** nó cũng ngăn lb-02 lấy VIP khi lb-01 chỉ bị trừ điểm.
 - **Không có primary thì VIP đứng yên:** LB kia cũng thấy đúng các database đó, chuyển không giúp gì.
 - **Mật khẩu đúng 8 ký tự**, vì Keepalived bỏ phần sau ký tự thứ 8. Nó đi dạng chữ thường trong mạng: tránh cấu hình nhầm, không chặn được kẻ tấn công.
@@ -1099,11 +1100,12 @@ Chạy lại 01, 03, 04 không làm mất phần kiểm tra, và 06 không cần
 | Tầng | Kiểm tra |
 |---|---|
 | Unit | Nguồn của VIP và mật khẩu, máy giữ VIP theo từng tổ hợp hỏng, kết quả của script ở bốn trạng thái |
-| CI, `failover.sh` với Keepalived và HAProxy thật | 01 → 06 → 01; dừng, bật lại; dừng cả hai; giết đột ngột; khởi động lại lb-01; hai LB khác mật khẩu |
+| CI, `failover.sh` với Keepalived và HAProxy thật | 01 → 06 → 01; dừng, bật lại; dừng cả hai; giết đột ngột; khởi động lại lb-01 khi có và không có HAProxy; hai LB khác mật khẩu |
 | Lab L6 | Chuyển VIP trên cụm thật |
 
 - [x] Unit test và code
 - [x] Chủ repo tạo file Vault. Thiếu file này thì test đỏ, và 01, 03, 04 dừng ở bước cấu hình LB
+- [x] CI lần 1 đỏ (run 52846271599): image test thiếu `procps` nên không có `/bin/kill`, HAProxy không reload được. Chỉ sửa image test; image thật dựng từ `debian-12-standard`
 - [ ] CI xanh, ghi thời gian VIP chuyển đo được vào đây
 
 **Kiểm tra trước khi tin L6:** luật `sg_lb` nằm trong Proxmox, không có trong repo, nên chưa biết hai LB có nghe được nhau không. Khi cụm bật, xem `ip -4 address show eth0` trên cả hai LB: VIP chỉ được nằm trên một máy. Nếu cả hai cùng có thì phải sửa firewall trước.
