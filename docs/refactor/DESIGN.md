@@ -17,7 +17,7 @@ Giữ tên file workflow `00`–`06`: GitHub chỉ cho chạy `workflow_dispatch
 **Cách xây: lõi trước.** Mỗi luồng có một bản mỏng chạy được từ đầu đến cuối trên lab, rồi mới thêm phần phụ và sang luồng tiếp. Phần an toàn (chặn plan có lệnh xóa, concurrency, dừng khi lỗi) làm cùng lúc với lõi.
 
 **Quyết định đã chốt**
-- Thứ tự xây: nền → 01 → 02 → 06 → 05 → 03/04 → webhook → 00. Trong lúc đó dùng lại template có sẵn.
+- Thứ tự xây: nền → 01 → 02 → 06 → 05 → 03/04 → vòng lặp autoscale → 00. Trong lúc đó dùng lại template có sẵn.
 - Tách Terraform thành hai state: `platform` và `app`.
 - Được xóa và dựng lại lab; dữ liệu DB là dữ liệu demo.
 - Scale-out lỗi sau apply thành công: tự xóa đúng máy vừa tạo, workflow vẫn đỏ.
@@ -154,9 +154,9 @@ ansible/
   roles/                     cách cài: database, backend, frontend, loadbalancer,
                              observer, tunnel, lxc_exporter
   playbooks/
-    deploy/                  app.yml, monitoring.yml, tunnel.yml, security.yml, database.yml
+    deploy/                  app.yml, monitoring.yml, tunnel.yml, security.yml, database.yml, autoscaler.yml
     checks/                  chỉ đọc: identity, service_isolation, database, database_diagnose
-    monitoring/              security monitoring, webhook journal
+    monitoring/              security monitoring
 scripts/
   meowcloud/                 config.py, state.py, inventory.py
   *.py, *.sh                 lệnh nhỏ được workflow gọi
@@ -185,13 +185,15 @@ README.md
 04: check → drain → delete → clean → summary
             └──────┴─ lỗi khi chưa xóa gì → restore ─┘
 00: build → verify-templates → summary
+
+CT120, mỗi 15 giây: autoscaler.py → đứng yên, hoặc gọi 03 / 04
 ```
 
 ### Lõi của 01
 
 | Job | Input | Việc làm | Output / điều kiện xong |
 |---|---|---|---|
-| `preflight` | `cluster.json`, state nếu đã có | Webhook đang tắt, đủ key, đủ 3 loại template, pool chưa vượt baseline, không có máy tạo dở | VMID và node của template |
+| `preflight` | `cluster.json`, state nếu đã có | Vòng lặp autoscale đang tắt, đủ key, đủ 3 loại template, pool chưa vượt baseline, không có máy tạo dở | VMID và node của template |
 | `platform` | `cluster.json` | Plan → gate → apply root `platform` | DB, LB, observer, tunnel đã tạo |
 | `app` | Template, baseline trong `cluster.json` | Plan → gate → apply root `app` | Backend, frontend đã tạo |
 | `configure` | Inventory tự sinh | Chờ SSH, chọn bản baseline, rồi role backend, frontend, loadbalancer | Ansible không lỗi |
@@ -230,4 +232,7 @@ Sau 01, `/` là trang mặc định của Nginx. Giao diện MeowCloud chỉ có
 | 04 delete, đã bắt đầu | LXC, file capacity | Xóa dở dang | `attempted` và không `applied` | Retry một lần với các máy còn sót; vẫn lỗi thì fail-closed, giữ state và capacity cũ | Tự động, rồi thủ công: bấm lại 04 cùng số |
 | 04 clean | Nginx, target Prometheus | Playbook lỗi, máy ở lại hỏng | Kiểm tra cả cụm và VIP | Fail-closed, không tạo lại máy | Thủ công: bấm lại 04 cùng số |
 | 04 restore | Upstream LB | LB vẫn lỗi | Kiểm tra LB và VIP | Fail-closed | Thủ công |
+| Vòng lặp autoscale, đo và quyết định | Không | Prometheus, GitHub, token hoặc file số máy lỗi; không máy nào trả số liệu | Lỗi khi đọc từng nguồn | Fail-closed: đứng yên, ghi lý do vào log; 15 giây sau hỏi lại | Tự động |
+| Vòng lặp autoscale, gọi workflow | Tạo một run `03` hoặc `04` | GitHub từ chối hoặc không trả lời | Mã HTTP | Nghỉ 60 giây rồi đo lại từ đầu, không gửi lại mù quáng: run có thể đã được tạo | Tự động |
+| Vòng lặp autoscale, workflow hỏng lặp lại | Không | 2 lần xong gần nhất của `03` (hoặc `04`) không xanh | Hỏi lịch sử run | Fail-closed: khóa đúng workflow đó | Thủ công: một lần chạy tay xanh |
 | 00 build | Template Proxmox | Packer lỗi | Exit code, marker template | Fail-closed, không xóa template đang dùng | Thủ công |
