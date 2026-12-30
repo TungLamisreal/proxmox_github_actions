@@ -84,7 +84,7 @@
 | | 12 | **Workflow 04** → lab L4 | Xong (PR 73, 74), lab L4 đạt |
 | | 13 | **Vòng lặp tự scale** thay webhook → lab L5 | Xong (PR 76), lab L5 đạt |
 | Hoàn thiện | Lab | Đổi card mạng cả ba node sang `vmxnet3`, bỏ USB (không có code) | Xong, đã thử tải |
-| | 14 | Keepalived theo dõi HAProxy | Đã viết, chờ file Vault và CI |
+| | 14 | Keepalived theo dõi HAProxy | Đã viết, chờ CI |
 | | 14b | Giữ sẵn kết nối: Nginx → backend → database, rồi đo lại CPU của LB | Chưa làm |
 | | 15 | **Workflow 00** | Chưa làm |
 | | 16 | Siết quyền truy cập Proxmox → lab L6 | Chưa làm |
@@ -1103,7 +1103,7 @@ Chạy lại 01, 03, 04 không làm mất phần kiểm tra, và 06 không cần
 | Lab L6 | Chuyển VIP trên cụm thật |
 
 - [x] Unit test và code
-- [ ] Chủ repo tạo file Vault. Thiếu file này thì test đỏ, và 01, 03, 04 dừng ở bước cấu hình LB
+- [x] Chủ repo tạo file Vault. Thiếu file này thì test đỏ, và 01, 03, 04 dừng ở bước cấu hình LB
 - [ ] CI xanh, ghi thời gian VIP chuyển đo được vào đây
 
 **Kiểm tra trước khi tin L6:** luật `sg_lb` nằm trong Proxmox, không có trong repo, nên chưa biết hai LB có nghe được nhau không. Khi cụm bật, xem `ip -4 address show eth0` trên cả hai LB: VIP chỉ được nằm trên một máy. Nếu cả hai cùng có thì phải sửa firewall trước.
