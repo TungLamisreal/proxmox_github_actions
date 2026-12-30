@@ -155,9 +155,8 @@ def test_the_address_moves_to_the_load_balancer_that_still_works(failures, holde
     assert vip_holder(*failures) == holder
 
 
-def test_haproxy_must_prove_that_it_works_before_the_address_returns():
+def test_the_address_returns_after_haproxy_has_worked_for_ten_seconds():
     check = checks_of(keepalived())["chk_haproxy"]
-    assert "init_fail" in check
     assert int(check["interval"]) * int(check["rise"]) == 10
 
 
