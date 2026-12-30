@@ -1,13 +1,3 @@
-- name: Install the alert rules
-  ansible.builtin.template:
-    src: alert.rules.yml.j2
-    dest: /etc/prometheus/alert.rules.yml
-    owner: prometheus
-    group: prometheus
-    mode: '0644'
-    validate: promtool check rules %s
-  notify: Reload Prometheus
-
 - name: Install the Prometheus configuration
   ansible.builtin.template:
     src: prometheus.yml.j2
