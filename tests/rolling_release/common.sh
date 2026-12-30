@@ -9,7 +9,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 repository="$(cd "$here/../.." && pwd)"
 work="$(mktemp -d)"
 network=meow-release-test
-database=192.168.150.200 token=ci-token password=ci-password
+database=192.168.150.200 token=ci-token password=ci-password keepalived_password=ci-first
 backends=(192.168.150.101 192.168.150.102)
 frontends=(192.168.150.171 192.168.150.172)
 loadbalancers=(192.168.150.61 192.168.150.62)
@@ -28,6 +28,10 @@ finish() {
       docker exec "$machine" sh -c 'docker ps --all; docker logs --tail 40 meow-backend-app; journalctl -u docker -n 20 --no-pager' 2>&1 || true
     done
     docker exec "${loadbalancers[0]}" sh -c 'cat /etc/nginx/conf.d/loadbalancer.conf; tail -n 40 /var/log/nginx/error.log' 2>&1 || true
+    for machine in "${loadbalancers[@]}"; do
+      echo "=== $machine"
+      docker exec "$machine" journalctl -u keepalived -u haproxy -n 60 --no-pager 2>&1 || true
+    done
   fi
   touch "$work/stop"
   docker rm -f -v "${machines[@]}" "${added[@]}" "${loadbalancers[@]}" "$database" >/dev/null 2>&1 || true
@@ -45,7 +49,7 @@ start_machine() {
 play() {
   echo "=== $1"
   ansible-playbook -i "$work/inventory.ini" "$repository/ansible/playbooks/$1.yml" "${@:2}" \
-    -e ansible_connection=community.docker.docker > >(tee -a "$work/ansible.log") 2>&1
+    -e ansible_connection=community.docker.docker -e "vault_keepalived_password=$keepalived_password" > >(tee -a "$work/ansible.log") 2>&1
 }
 
 load_images() {
@@ -94,6 +98,12 @@ connect_database() {
     '{initialized: true, db_host: $host, db_port: 5432, db_name: "app", db_user: "postgres", db_password: $password, demo_token: $token}' > "$state/meowcrud.json"
 }
 
+start_loadbalancers() {
+  docker build --quiet --target loadbalancer --tag release-loadbalancer "$here"
+  docker network create --subnet 192.168.150.0/24 "$network" >/dev/null
+  for machine in "${loadbalancers[@]}"; do start_machine loadbalancer "$machine"; done
+}
+
 start_cluster() {
   for tag in "$@"; do
     docker build --quiet --build-arg "APP_VERSION=${tag/broken/wrong}" --tag "ghcr.io/test/backend:$tag" "$repository/apps/backend"
@@ -103,11 +113,9 @@ start_cluster() {
   docker pull --quiet nginx:alpine
   docker save --output "$work/images.tar" meow-backend:latest nginx:alpine "${@/#/ghcr.io/test/backend:}" "${@/#/ghcr.io/test/frontend:}"
   docker build --quiet --target application --tag release-application "$here"
-  docker build --quiet --target loadbalancer --tag release-loadbalancer "$here"
 
-  docker network create --subnet 192.168.150.0/24 "$network" >/dev/null
+  start_loadbalancers
   for machine in "${machines[@]}"; do start_machine application "$machine"; done
-  for machine in "${loadbalancers[@]}"; do start_machine loadbalancer "$machine"; done
   docker run --detach --name "$database" --network "$network" --ip "$database" -e "POSTGRES_PASSWORD=$password" -e POSTGRES_DB=app postgres:15-alpine >/dev/null
   load_images "${machines[@]}"
 

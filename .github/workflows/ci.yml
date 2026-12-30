@@ -156,7 +156,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [upgrade, rollback, scaling]
+        scenario: [upgrade, rollback, scaling, failover]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
