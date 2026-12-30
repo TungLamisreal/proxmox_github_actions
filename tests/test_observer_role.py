@@ -23,30 +23,8 @@ def render(template, pool_size=3):
         host: {"ansible_host": address(CLUSTER, machines[group][0], index)}
         for group, hosts in groups.items() for index, host in enumerate(hosts)
     }
-    variables = {**load("defaults/main.yml"), "observer_cluster": CLUSTER, "groups": groups, "hostvars": hostvars}
     environment = Environment(loader=FileSystemLoader(ROLE / "templates"), undefined=StrictUndefined, trim_blocks=True)
-    return yaml.safe_load(environment.get_template(template).render(variables))
-
-
-def alerts():
-    return {rule["alert"]: rule for rule in render("alert.rules.yml.j2")["groups"][0]["rules"]}
-
-
-@pytest.mark.parametrize("tier, low", [("Backend", 10), ("Frontend", 20)])
-def test_each_tier_scales_on_its_own_cpu_and_never_below_the_baseline(tier, low):
-    target = tier.lower()
-    job = f'job="lxc_{target}s"'
-    cpu = (f"((100 * sum(rate(meowcloud_lxc_cpu_usage_seconds_total{{{job}}}[1m])) / "
-           f"sum(meowcloud_lxc_cpu_capacity_cores{{{job}}}))")
-    all_up = f"on() (min(up{{{job}}}) == 1)"
-    high, low_rule = alerts()[f"{tier}PoolHighCPU"], alerts()[f"{tier}PoolLowCPU"]
-    baseline = CLUSTER["groups"][target]["baseline"]
-    assert high["expr"] == f"{cpu} > 75) and {all_up}"
-    assert low_rule["expr"] == f"{cpu} < {low}) and on() (count(up{{{job}}}) > {baseline}) and {all_up}"
-    assert (high["for"], low_rule["for"]) == ("10s", "20s")
-    for rule, action in ((high, "scale_out"), (low_rule, "scale_in")):
-        assert rule["labels"]["autoscale"] == "true"
-        assert (rule["labels"]["scale_action"], rule["labels"]["scale_target"]) == (action, target)
+    return yaml.safe_load(environment.get_template(template).render(groups=groups, hostvars=hostvars))
 
 
 @pytest.mark.parametrize("size", [3, 5])
@@ -63,21 +41,18 @@ def test_only_the_metrics_used_for_scaling_are_scraped_every_five_seconds():
     config = render("prometheus.yml.j2")
     intervals = {job["job_name"]: job.get("scrape_interval", config["global"]["scrape_interval"]) for job in config["scrape_configs"]}
     assert intervals == {name: "5s" if name.startswith("lxc_") else "15s" for name in intervals}
-    assert config["global"]["evaluation_interval"] == "5s"
 
 
-def test_alerts_of_both_tiers_are_sent_together():
-    config = render("alertmanager.yml.j2")
-    route = config["route"]
-    assert route["group_by"] == ["autoscale", "scale_action"]
-    assert (route["group_wait"], route["group_interval"], route["repeat_interval"]) == ("25s", "30s", "60s")
-    assert route["routes"] == [{"match": {"autoscale": "true"}, "receiver": "meowcloud-autoscale-webhook"}]
-    assert config["receivers"][-1]["webhook_configs"][0]["send_resolved"] is False
+def test_prometheus_only_measures_and_never_starts_scaling():
+    assert "rule_files" not in render("prometheus.yml.j2")
+    alertmanager = render("alertmanager.yml.j2")
+    assert alertmanager["route"] == {"receiver": "default-noop"}
+    assert alertmanager["receivers"] == [{"name": "default-noop"}]
 
 
 def test_configuration_is_validated_before_it_replaces_the_running_one():
     templates = [task["ansible.builtin.template"] for task in load("tasks/prometheus.yml") if "ansible.builtin.template" in task]
-    assert [template["validate"].split()[0] for template in templates] == ["promtool", "promtool", "amtool"]
+    assert [template["validate"].split()[0] for template in templates] == ["promtool", "amtool"]
 
 
 def test_etcd_is_checked_before_and_after_grafana_even_when_grafana_fails():

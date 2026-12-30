@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only, bounded Loki query_range adapter for one webhook systemd journal.
+"""Read-only, bounded Loki query_range adapter for the systemd journal of the autoscale loop.
 No HTTP writes, dispatches, arbitrary LogQL, shell commands or journal mutation.
 """
 import hmac
@@ -10,7 +10,7 @@ import subprocess
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
-SELECTOR = '{service="meowcloud-webhook"}'
+SELECTOR = '{service="meowcloud-autoscaler"}'
 
 
 def read_rows(unit, start, end, limit, runner=subprocess.run):
@@ -50,7 +50,7 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/ready":
             return self.reply(200, {"ready": True})
         if url.path != "/loki/api/v1/query_range":
-            return self.reply(404, {"error": "Only bounded webhook log queries are supported"})
+            return self.reply(404, {"error": "Only bounded log queries are supported"})
         try:
             q = parse_qs(url.query, strict_parsing=True)
             if q.get("query") != [SELECTOR] or q.get("direction", ["backward"]) != ["backward"]:
@@ -64,8 +64,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             rows = read_rows(self.server.unit, start, end, limit)
         except (subprocess.SubprocessError, OSError, ValueError, KeyError):
-            return self.reply(503, {"error": "Webhook journal unavailable"})
-        streams = [{"stream": {"service": "meowcloud-webhook"}, "values": rows}] if rows else []
+            return self.reply(503, {"error": "Journal unavailable"})
+        streams = [{"stream": {"service": "meowcloud-autoscaler"}, "values": rows}] if rows else []
         self.reply(200, {"status": "success", "data": {"resultType": "streams", "result": streams}})
 
 

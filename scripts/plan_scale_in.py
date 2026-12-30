@@ -3,7 +3,7 @@ import argparse
 from pathlib import Path
 
 from meowcloud.capacity import (
-    RequestError, checked_counts, machines_between, requested_count, require_recorded_machines)
+    RequestError, checked_counts, machines_between, requested_count, require_a_number, require_recorded_machines)
 from meowcloud.config import POOLS, load_cluster
 from meowcloud.proxmox import api_get
 from meowcloud.runner import STATE_DIRECTORY, missing_credentials, stop_on
@@ -20,6 +20,8 @@ def host_names(machines):
 
 
 def plan(cluster, capacity, path, wanted, check_load, query):
+    if check_load:
+        require_a_number(wanted)
     counts = checked_counts(capacity, path, cluster)
     targets = {pool: requested_count(pool, wanted[pool], counts[pool], cluster["groups"][pool]["baseline"], counts[pool]) for pool in POOLS}
     if check_load:

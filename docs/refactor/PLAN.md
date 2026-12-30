@@ -82,7 +82,7 @@
 | Ứng dụng | 10 | **Workflow 05** → lab L3 | Xong (PR 65) |
 | Autoscale | 11 | **Workflow 03** | Xong, đã chạy thật |
 | | 12 | **Workflow 04** → lab L4 | Xong (PR 73, 74), lab L4 đạt |
-| | 13 | **Webhook** → lab L5 | Chưa làm |
+| | 13 | **Vòng lặp tự scale** thay webhook → lab L5 | Code xong, chờ CI và lab L5 |
 | Hoàn thiện | 14 | Keepalived theo dõi HAProxy | Chưa làm |
 | | 15 | **Workflow 00** | Chưa làm |
 | | 16 | Siết quyền truy cập Proxmox → lab L6 | Chưa làm |
@@ -898,15 +898,131 @@ Lần đầu của bước 4 treo ở "Set up job" vì Ceph mất quorum, bị h
 ### PR 13: Vòng lặp autoscale thay webhook
 
 **Lý do:** vấn đề 2 và 9 trong DESIGN.md. Không còn cổng 5000 nên không cần token cho webhook.
+**Trạng thái:** thiết kế duyệt và code xong ngày 2026-12-30 trên branch `rebuild-autoscaler`, chờ CI và lab L5.
+
+```
+CT120: meowcloud-autoscaler.service, mỗi 15 giây
+  GitHub ─── có workflow 00–06 chưa xong ─→ đứng yên
+       ▼
+  file số máy, Prometheus
+       ▼                nguồn nào lỗi hoặc thiếu số liệu ─→ đứng yên
+    decide()   xét từ trên xuống
+       ├ có pool thiếu máy ─ 03 không bị khóa ─→ gọi 03, tối đa 2 máy
+       ├ có pool dư, không máy nào tắt ─ 04 không bị khóa ─→ gọi 04, bớt 1 máy
+       └ còn lại ─────────────────────────→ đứng yên
+```
+
+**Quyết định bổ sung cho bảng ở mục 4**
+
+| Điểm | Quyết định | Lý do |
+|---|---|---|
+| Có máy tắt ở một pool | Thêm máy vẫn tính riêng từng pool. Bớt máy thì tạm dừng ở cả hai pool | `04` kiểm tra mọi máy ở lại của cả hai pool nên sẽ đỏ; đỏ hai lần thì vòng lặp tự khóa `04` |
+| Tách `app.tfstate` làm hai | Không tách | Một lần chạy có thể đổi cả hai pool; hai state thêm trạng thái "xong một nửa" mà không bỏ được bước kiểm tra của `04` |
+| Khóa workflow | 2 lần xong gần nhất đều không xanh, kể cả bị hủy. Mở khóa bằng một lần chạy tay xanh, để trống số máy cũng được | Dừng khi hỏng lặp lại; hủy hai lần cũng là một cách dừng |
+| Run của pull request | Không tính là đang bận | `05` trên pull request chỉ build, không đụng cụm. Nếu tính thì PR của người ngoài có thể làm vòng lặp đứng yên |
+| Sau khi gọi | Nghỉ 60 giây | GitHub cần vài giây để hiện run mới |
+| Log | Chỉ ghi khi quyết định đổi | Khung log trên dashboard chỉ giữ 200 dòng |
+| Tài khoản chạy | `github-runner`, systemd che thư mục home | File số máy chỉ `github-runner` đọc được; vòng lặp không cần thấy SSH key hay mật khẩu Vault |
+| GitHub token | Fine-grained, chỉ repo này, Actions: Read and write. File `/etc/meowcloud-autoscaler/github-token`, quyền `0600`, chủ repo tự đặt | Quyền nhỏ nhất đủ để đọc run và gọi workflow. Token cũ nằm trong unit file ai cũng đọc được, phải thu hồi |
+| Bật service | Playbook chỉ cài, không bật | Cài code không làm hệ thống tự scale |
+| `check_load` để trống cả hai số máy | Báo lỗi | Trước đây báo "đủ máy" dù chưa đo tải |
+
 **File**
 
 | Tạo | Sửa | Xóa |
 |---|---|---|
-| `scripts/autoscaler.py` với hàm `decide()`; playbook cài systemd unit trên CT120 | Role `observer`: bỏ 4 rule scale và receiver webhook | `scripts/webhook_listener.py`, `tests/test_alert_batching.py` |
+| `scripts/autoscaler.py`; `playbooks/deploy/autoscaler.yml` cài vòng lặp và phần đọc log; `tests/test_autoscaler.py`, `tests/test_autoscaler_playbook.py`, `tests/test_grafana_dashboard.py` | `scaling.py`, `capacity.py`, `plan_scale_out.py`, `plan_scale_in.py`, `runner.py`, `provision_preflight.py`, `destroy_guard.py`; role `observer`; dashboard và `monitoring/grafana/journal`; `network.runner` trong `cluster.json` | `scripts/webhook_listener.py`, playbook `28`, `alert.rules.yml.j2`, `tests/test_alert_batching.py` |
 
-**Phải sửa theo:** dashboard và `monitoring/grafana/journal` đang đọc log của webhook; `provision_preflight.py`, `destroy_guard.py`, `runner.py` đang kiểm tra service webhook.
-**Đổi hành vi:** ref dispatch cấu hình được, mặc định `main`; GitHub token đọc từ file `0600`.
-**Test:** mỗi dòng trong bảng ở mục 4 là một unit test của `decide()`; không dispatch khi GitHub hoặc Prometheus lỗi.
+**Các bước**, mỗi bước một commit, test trước:
+
+- [x] `check_load` không có số máy là lỗi
+- [x] `decide()` và phần đọc GitHub, Prometheus, file số máy
+- [x] Playbook cài vòng lặp, journal đọc log của vòng lặp
+- [x] `01` và `02` kiểm tra service mới
+- [x] Bỏ rule scale, receiver và webhook cũ
+- [x] Dashboard hiện số máy đang chạy và log của vòng lặp
+- [x] Bảng xử lý lỗi, hướng dẫn L5
+
+**Test cũ và test thay thế**
+
+| Test cũ | Test mới |
+|---|---|
+| `test_alert_batching` (so chuỗi trong webhook) | `test_missing_machines_are_requested_as_totals_and_shared_between_the_pools`: cả hai pool thiếu thì mỗi bên 1 máy |
+| `test_each_tier_scales_on_its_own_cpu_and_never_below_the_baseline` (rule cảnh báo) | `test_scaling`, `test_autoscaler`: ngưỡng 66%, tính riêng từng pool, không xuống dưới mức sàn |
+| `test_alerts_of_both_tiers_are_sent_together` | `test_prometheus_only_measures_and_never_starts_scaling` |
+| Đoạn Python kiểm tra dashboard trong `grafana-ci.yml` | `test_grafana_dashboard`; ngưỡng trên dashboard phải khớp `cluster.json` |
+
+**Đã biết, chấp nhận:**
+- Giữa lúc hỏi GitHub và lúc gọi có khoảng 1 giây. Ai đó bấm workflow đúng lúc này thì hai run xếp hàng; `concurrency` vẫn không cho chạy cùng lúc.
+- Database hỏng, hoặc không node nào đủ chỗ: `03` đỏ hai lần rồi bị khóa tới khi có một lần chạy tay xanh.
+- Vòng lặp dùng bản chép của `cluster.json`. Sửa file này thì chạy lại playbook cài.
+- Trước khi merge cuối, `main` còn `03` và `04` bản cũ, nên L5 cài với `autoscaler_ref=rebuild`.
+
+**Chưa kiểm chứng trên cụm thật:** toàn bộ PR này. Mọi nhánh lỗi mới chỉ thử bằng nguồn giả lập; playbook và dashboard chờ CI.
+
+**Lab L5:** chủ repo chạy hoặc duyệt từng lệnh. Cần cụm khỏe, 3 backend và 3 frontend, không workflow nào đang chạy, PR 13 đã merge vào `rebuild`.
+
+*1. Gỡ webhook cũ trên CT120.* Unit file này chứa token cũ và ai trên máy cũng đọc được. Thu hồi token cũ trên GitHub trước.
+
+```
+sudo systemctl disable --now meowcloud-webhook.service
+sudo rm -r /etc/systemd/system/meowcloud-webhook.service /etc/systemd/system/meowcloud-webhook.service.d
+sudo systemctl daemon-reload
+```
+
+*2. Cài, trên CT120 với user `github-runner`.* Chưa có gì tự scale sau bước này.
+
+```
+cd "$(mktemp -d)"
+git clone --depth 1 --branch rebuild https://github.com/TungLamisreal/proxmox_github_actions.git .
+export PATH="$HOME/.venvs/ansible-2.21/bin:$PATH"
+python3 scripts/render_inventory.py --capacity /opt/meowcloud-iac/state/autoscale.tfvars.json --output ansible/inventory.ini
+cd ansible
+ansible-playbook playbooks/deploy/monitoring.yml --limit monitoring
+ansible-playbook playbooks/deploy/autoscaler.yml -e autoscaler_ref=rebuild
+```
+
+*3. Thử nhánh lỗi trước khi có token.* Mong đợi một dòng `No decision: Cannot read ...github-token`, không có run nào trên GitHub.
+
+```
+sudo systemctl start meowcloud-autoscaler
+journalctl -fu meowcloud-autoscaler
+```
+
+*4. Đặt token.* Tạo trên GitHub: fine-grained, chỉ repo này, Actions: Read and write. Chạy lệnh dưới, dán token, Enter, rồi Ctrl+D. Token không nằm trong lịch sử lệnh, không gửi qua chat. Vòng lặp tự đọc lại, không cần khởi động lại; mong đợi `Waiting: the machines fit the load. Running machines: backend 3 of 3, frontend 3 of 3`.
+
+```
+sudo install -m 600 -o github-runner /dev/stdin /etc/meowcloud-autoscaler/github-token
+```
+
+*5. Tạo tải, ở một terminal khác trên CT120.* `/api/version` chỉ tốn CPU của backend, không hỏi database. Lệnh tự dừng sau 20 phút; Ctrl+C để dừng sớm. Xem CPU backend trên dashboard. Sau 2 phút chưa quá 66% thì dừng và chạy lại với số 6 tăng thêm 2.
+
+```
+seq 6 | timeout 1200 xargs -P 6 -I{} curl -s -o /dev/null "http://192.168.150.100/api/version?n=[1-100000000]"
+```
+
+*6. Kết quả mong đợi*
+
+| Lúc | Thấy gì |
+|---|---|
+| CPU cả pool backend trên 66% đủ 1 phút | `Calling 03-autoscale-backend.yml`, đúng một run mới trên GitHub |
+| `03` đang chạy | `Waiting: 03-autoscale-backend.yml is not finished`, không có run thứ hai |
+| `03` xong | Dashboard hiện thêm backend, CPU mỗi máy giảm |
+| Tắt tải, khoảng 10 phút sau | `Calling 04-autoscale-in.yml`, mỗi lần bớt 1 máy, tới khi còn 3 |
+
+`03` đỏ vì không node nào đủ RAM hoặc CPU cũng là kết quả an toàn: không máy nào được tạo. Ghi lại rồi giảm tải.
+
+*7. Dừng.* Dừng tải, rồi dừng vòng lặp. Run đang chạy trên GitHub thì để chạy xong, không hủy giữa chừng.
+
+```
+sudo systemctl disable --now meowcloud-autoscaler
+```
+
+Không vào được CT120: tắt workflow `03` và `04` ở trang Actions trên GitHub, vòng lặp sẽ không gọi được nữa.
+
+**Dừng ngay nếu:** có hai run `03` hoặc `04` do vòng lặp gọi nối nhau mà số máy không cần đổi, sai pool, Ceph không còn `HEALTH_OK`, hoặc một node không trả lời.
+
+Sau L5 vòng lặp để tắt. Chỉ bật lâu dài sau khi merge cuối, cài lại với ref mặc định `main`.
 
 ### PR 14: Keepalived theo dõi HAProxy
 
@@ -960,7 +1076,7 @@ Chủ repo bật cụm khi được báo, và tự chạy hoặc duyệt từng 
 | L2 | PR 9 | 02 → 01 → 06 `deploy` → 06 `deploy` lần hai → 06 `health` → 01 lần nữa | Không có leader, hoặc replication không chạy |
 | L3 | PR 10 | 05 deploy, rồi deploy image lỗi để thử rollback | VIP không khỏe sau rollback |
 | L4 | PR 12 | 03 rồi 04. Cố ý gây lỗi healthcheck để thử `compensate` | Pool cũ hoặc VIP không khỏe |
-| L5 | PR 13 | Tạo tải thật, xem hệ thống tự thêm rồi tự bớt máy | Webhook gọi sai tier hoặc gọi lặp |
+| L5 | PR 13 | Tạo tải thật, xem hệ thống tự thêm rồi tự bớt máy | Vòng lặp gọi sai pool hoặc gọi lặp |
 | L6 | PR 16 | Dừng HAProxy xem VIP chuyển. Chạy trọn 02 → 00 → 01 → 06 → 05 → 03/04 | Bất kỳ bước nào đỏ |
 
 **Chuẩn bị L1, làm một lần**
@@ -972,7 +1088,7 @@ Chủ repo bật cụm khi được báo, và tự chạy hoặc duyệt từng 
 6. Chạy 02 **từ `main`** để xóa lab cũ bằng code khớp state cũ. Giữ lại `terraform.tfstate` cũ sau khi đã trống.
 
 - `main` và `rebuild` dùng chung cụm. Sau L1, không chạy workflow hạ tầng từ `main`.
-- Giữ webhook tắt tới hết PR 13, vì bản cũ luôn dispatch `main`.
+- Giữ webhook tắt cho tới khi gỡ ở L5, vì bản cũ luôn dispatch `main`.
 
 ## Mở rộng: Giao thức Healing
 
@@ -1005,7 +1121,7 @@ Làm sau PR 17, khi mọi luồng chính đã chạy thật. Không chặn các 
 
 ## Merge cuối
 
-Một PR từ `rebuild` vào `main`, chủ repo tự merge. PR này chạm `apps/**` nên sẽ kích hoạt workflow 05. Trước khi merge: bật sẵn cụm, hoặc đặt `MEOWCLOUD_APP_CICD_ENABLED=false`.
+Một PR từ `rebuild` vào `main`, chủ repo tự merge. PR này chạm `apps/**` nên sẽ kích hoạt workflow 05. Trước khi merge: bật sẵn cụm, hoặc đặt `MEOWCLOUD_APP_CICD_ENABLED=false`. Vòng lặp autoscale phải đang tắt; merge xong thì cài lại với ref mặc định `main` rồi mới bật.
 
 ## Mở rộng: tách CT120
 
@@ -1021,10 +1137,9 @@ CT120 đang giữ nhiều vai trò cùng lúc. Chưa tách trong lần làm lạ
 | SSH key và mật khẩu Vault | `~/.ssh`, `~/.vault_pass` | Tạo key mới; key vào Proxmox đang giới hạn `from="192.168.150.20"` |
 | Trung chuyển gói etcd từ observer sang DB | `/var/tmp/meowcloud-etcd` | Runner mới phải SSH được tới cả observer và DB |
 | Build image Patroni rồi gửi sang DB | Docker trên CT120 | Runner mới cần Docker, hoặc dùng registry nội bộ |
-| Webhook nhận cảnh báo để scale | `192.168.150.20:5000` | Đổi `observer_webhook_url` và địa chỉ trong playbook `28` |
+| Vòng lặp autoscale và phần đọc log | `/opt/meowcloud-autoscaler`, `/opt/meowcloud-journal` | Đổi `network.runner` trong `cluster.json`, chạy lại `deploy/autoscaler.yml`, đặt lại token; vòng lặp phải đọc được file số máy |
 
 - PR 15 cài sẵn etcd và Patroni vào template DB thì bỏ được hai dòng trung chuyển và build image.
-- Nếu tách, tách webhook ra trước: nó nhận request từ mạng, còn runner giữ key vào cả cụm.
 
 ## Việc của chủ repo
 

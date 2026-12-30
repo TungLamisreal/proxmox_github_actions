@@ -5,7 +5,7 @@ import time
 
 from meowcloud.config import load_cluster
 from meowcloud.proxmox import api_get
-from meowcloud.runner import missing_credentials, missing_files, stop_on, webhook_is_active
+from meowcloud.runner import missing_credentials, missing_files, running_autoscaler, stop_on
 
 BACKUP_DIRECTORY = Path("/opt/meowcloud-iac/backups")
 BACKUP_MAX_AGE_HOURS = 24
@@ -36,8 +36,7 @@ def main():
     problems = []
     if args.confirm != CONFIRMATION:
         problems.append(f"Type {CONFIRMATION} exactly to confirm.")
-    if webhook_is_active():
-        problems.append("The autoscale webhook is running. Stop meowcloud-webhook.service first.")
+    problems += running_autoscaler()
     problems += missing_files(load_cluster()["ssh"]["pve_key"])
     if args.data_loss == "backup-verified":
         problems += check_backup()

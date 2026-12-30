@@ -26,6 +26,11 @@ def requested_count(pool, wanted, current, lowest, highest):
     return int(wanted)
 
 
+def require_a_number(wanted):
+    if not any(wanted[pool] for pool in POOLS):
+        raise RequestError(f"check_load needs a number for {' or '.join(POOLS)}, because it only limits what was asked for")
+
+
 def machines_between(cluster, lower, upper):
     return {
         vmid(cluster, pool, index): (pool, host_name(pool, index))

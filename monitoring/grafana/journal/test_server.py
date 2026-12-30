@@ -19,15 +19,15 @@ class JournalTests(unittest.TestCase):
         def run(argv, **kwargs):
             calls.append((argv, kwargs))
             return subprocess.CompletedProcess(argv, 0, stdout='{"__REALTIME_TIMESTAMP":"20","MESSAGE":"second"}\n{"__REALTIME_TIMESTAMP":"10","MESSAGE":"first"}\n')
-        rows = journal.read_rows("webhook.service", 0, 30000, 2, run)
+        rows = journal.read_rows("loop.service", 0, 30000, 2, run)
         self.assertEqual(rows, [["20000", "second"], ["10000", "first"]])
-        self.assertIn("--unit=webhook.service", calls[0][0])
+        self.assertIn("--unit=loop.service", calls[0][0])
         self.assertEqual(calls[0][1]["timeout"], 4)
         self.assertNotIn("shell", calls[0][1])
 
     def test_http_auth_query_and_failure(self):
         server = ThreadingHTTPServer(("127.0.0.1", 0), journal.Handler)
-        server.token, server.unit = "x" * 64, "webhook.service"
+        server.token, server.unit = "x" * 64, "loop.service"
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         base = "http://127.0.0.1:" + str(server.server_port)

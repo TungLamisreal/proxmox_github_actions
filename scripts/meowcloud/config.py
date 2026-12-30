@@ -68,7 +68,7 @@ def _validate(cluster):
         raise ConfigError("Every value in scaling must be positive")
     network = cluster["network"]
     vmids = {}
-    addresses = {network[name]: name for name in ("gateway", "pve_api", "vip")}
+    addresses = {network[name]: name for name in ("gateway", "pve_api", "runner", "vip")}
 
     for group in FIXED_GROUPS + POOLS:
         values = cluster["groups"][group]

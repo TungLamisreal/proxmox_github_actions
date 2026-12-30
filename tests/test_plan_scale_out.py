@@ -79,6 +79,11 @@ def test_unknown_load_creates_nothing(monkeypatch, tmp_path):
     assert run(monkeypatch, tmp_path, "--backend", "4", "--check-load") == (1, {}, None)
 
 
+def test_a_load_check_without_a_number_is_an_error(monkeypatch, tmp_path, capsys):
+    assert run(monkeypatch, tmp_path, "--check-load", needed={"backend": 5, "frontend": 5}) == (1, {}, None)
+    assert "check_load needs a number" in capsys.readouterr().out
+
+
 @pytest.mark.parametrize("arguments", [("--backend", "4"), ("--frontend", "4"), ()])
 def test_a_machine_left_by_an_interrupted_run_is_reported(monkeypatch, tmp_path, capsys, arguments):
     assert run(monkeypatch, tmp_path, *arguments, extra=[154]) == (1, {}, None)
