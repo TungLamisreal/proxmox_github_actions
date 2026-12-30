@@ -52,6 +52,8 @@ jobs:
           done
       - name: Test the backend with PostgreSQL
         run: bash tests/smoke_crud.sh "$BACKEND" "$BACKEND" "$GITHUB_SHA"
+      - name: Test the connections that the backend keeps
+        run: bash tests/smoke_connections.sh "$BACKEND"
       - name: Test the frontend
         run: bash tests/smoke_frontend.sh "$FRONTEND" "$GITHUB_SHA"
       - name: Test the previous backend on the new schema

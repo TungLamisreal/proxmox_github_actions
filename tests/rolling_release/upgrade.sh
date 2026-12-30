@@ -13,6 +13,11 @@ APP_RELEASE="$(release v2)" check
 require_no_failed_request upgrade
 release v2 > "$state/app-release.json"
 
+kept="$(for loadbalancer in "${loadbalancers[@]}"; do docker exec "$loadbalancer" ss -Htn state established dport = :5000; done | wc -l)"
+echo "Nginx keeps $kept idle connections to the backends"
+((kept > 0))
+ok "Nginx uses its backend connections again"
+
 before="$(containers)"
 play deploy/release
 play deploy/app
