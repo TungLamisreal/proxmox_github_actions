@@ -83,9 +83,9 @@
 | Autoscale | 11 | **Workflow 03** | Xong, đã chạy thật |
 | | 12 | **Workflow 04** → lab L4 | Xong (PR 73, 74), lab L4 đạt |
 | | 13 | **Vòng lặp tự scale** thay webhook → lab L5 | Xong (PR 76), lab L5 đạt |
-| Hoàn thiện | 14 | Keepalived theo dõi HAProxy | Chưa làm |
-| | Lab | Đổi card mạng cả ba node sang `vmxnet3`, bỏ USB (không có code) | Chưa làm |
-| | 14b | Connection pool cho backend | Chưa làm |
+| Hoàn thiện | Lab | Đổi card mạng cả ba node sang `vmxnet3`, bỏ USB (không có code) | Xong, đã thử tải |
+| | 14 | Keepalived theo dõi HAProxy | Chưa làm |
+| | 14b | Giữ sẵn kết nối: Nginx → backend → database, rồi đo lại CPU của LB | Chưa làm |
 | | 15 | **Workflow 00** | Chưa làm |
 | | 16 | Siết quyền truy cập Proxmox → lab L6 | Chưa làm |
 | | 17 | Dọn dẹp và tài liệu | Chưa làm |
@@ -1081,9 +1081,11 @@ Sau L5 vòng lặp để tắt. Chỉ bật lâu dài sau khi merge cuối, cài
 
 **Hai sự cố ngày 2026-12-30:** `nic3` của node3 làm Ceph treo; ở lab L5, node2 rớt khỏi đường chính của cụm (đi qua `nic0`) khoảng 6 giây khi có tải mạng. Bộ đếm lỗi của card đều bằng 0, nên `e1000` mới là nghi phạm, chưa phải kết luận.
 
-**Khi nào:** sau PR 14, trước PR 14b, vì đo connection pool cần tải mạng. Chọn lúc không có workflow nào chạy và vòng lặp autoscale đang tắt.
+Bảng trên là trạng thái trước khi đổi.
 
-**Thứ tự:** node2 → node3 → node1. node1 làm cuối vì đang giữ CT120, LB chính và observer. Mỗi lần một node; node trước ổn mới sang node sau.
+**Khi nào:** ban đầu xếp sau PR 14. Đã làm sớm hơn, ngày 2026-12-31, vì cả ba node đang tắt sẵn nên không cần các bước chuẩn bị bên dưới. Các bước này dành cho lúc cụm đang chạy.
+
+**Thứ tự khi cụm đang chạy:** node2 → node3 → node1. node1 làm cuối vì đang giữ CT120, LB chính và observer. Mỗi lần một node; node trước ổn mới sang node sau.
 
 Với mỗi node:
 1. Ceph `HEALTH_OK`, đủ 3 node, đủ 3 etcd, bản sao database không trễ.
@@ -1096,14 +1098,61 @@ Với mỗi node:
 **Hoàn tác:** tắt node, chép lại file `.vmx` dự phòng, bật lên.
 **Dừng nếu:** node không vào lại cụm, Ceph không về `HEALTH_OK`, hoặc database không còn primary.
 
-### PR 14b: Connection pool cho backend
+**Kết quả ngày 2026-12-31**
 
-**Lý do:** mỗi request có hỏi database đang mở một kết nối mới. Ở lab L5, db-01 lên 89% CPU trong khi backend mới 15%, nên thêm backend không giúp gì cho loại tải này.
-**File:** `apps/backend/`.
-**Đổi hành vi:** mỗi worker giữ lại một kết nối và dùng cho request sau. 3 backend giữ 6 kết nối, 5 backend giữ 10.
-**Trường hợp phải xử lý:** kết nối đã chết vì failover, hoặc vì HAProxy cắt kết nối rảnh sau 60 giây. App phải mở lại, không trả lỗi cho khách; lệnh ghi không được tự chạy lại nếu không chắc lần trước đã hỏng.
-**Test:** kết nối được dùng lại, kết nối chết khi rảnh, primary đổi máy, giao dịch lỗi không để lại trạng thái cho request sau.
-**Đo lại:** cùng kiểu tải trước và sau khi sửa, ít kết nối mới hơn lần đo ở L5. Có số đo rồi mới quyết định `least_conn` cho Nginx và thêm CPU cho LB.
+| Kiểm tra | Kết quả |
+|---|---|
+| Card | 12/12 là `vmxnet3`, đúng tên và IP, 0 lỗi, không dùng chung đường ngắt; USB ảo đã hết |
+| Cụm | Hai đường đều `connected`, Ceph `HEALTH_OK` |
+| Database và app | db-01 là leader, db-02 trễ 0 MB, app trả `200` qua VIP từ cả 3 backend |
+
+*Thử tải 3 phút:* kiểu tải của lần thứ tư ở L5, 8 luồng như lúc node2 rớt, nửa sau tăng lên 12. node2 và node3 nhận khoảng 9.500 gói mỗi giây ở `nic0`.
+
+| | L5, `e1000` | Lần này, `vmxnet3` |
+|---|---|---|
+| node2 | Rớt khoảng 6 giây, 9 giây sau khi bật tải | Không rớt |
+| etcd đổi leader | Vài lần | 0 |
+| Request thử qua VIP | Một lần `503` | 342 lần, 0 lỗi, chậm nhất 0,21 giây |
+
+**Giới hạn:** một lần chạy êm là dấu hiệu tốt, chưa chứng minh `e1000` là nguyên nhân. Ở L5, ba lần tải trước cũng không làm node2 rớt.
+
+**Bản dự phòng:** `Node1.vmx.before-vmxnet3`, `Node2.vmx.before-vmxnet3`, `Node3.vmx.before-vmxnet3-all`, nằm cạnh file `.vmx` của từng node. File `.vmx` dùng kiểu xuống dòng CRLF; `sed` của Git Bash làm mất nó, nên phải sửa theo byte.
+
+*Ping trên `10.40.40.0/26` luôn mất gói* vì firewall của Proxmox không có luật ICMP cho mạng backup. Không liên quan tới card.
+
+### PR 14b: Giữ sẵn kết nối từ Nginx tới database
+
+**Lý do:** mỗi request đang mở kết nối mới ở cả hai chặng, và cả hai đều đi qua máy LB có 1 CPU.
+
+```
+khách → Nginx ──(1)──→ backend ──(2)──→ HAProxy → database
+        └────── cùng trên máy LB ───────┘
+```
+
+| Chặng | Vì sao mở kết nối mới | Số đo ở L5 |
+|---|---|---|
+| (1) Nginx → backend | Nginx có `keepalive 32`, nhưng Gunicorn đang chạy worker `sync` mặc định, loại này đóng kết nối sau mỗi câu trả lời | LB 92% CPU, backend 47% |
+| (2) Backend → database | `db_connection()` trong `app.py` gọi `psycopg2.connect` mỗi lần | db-01 89% CPU, backend 15% |
+
+Chưa đo chặng (1) góp bao nhiêu vào 92% của LB. Vì LB và database nghẽn trước backend, tự thêm backend chưa giúp phục vụ được nhiều khách hơn.
+
+**File:** `apps/backend/`. Terraform của LB chỉ khi bước 4 cho thấy cần.
+**Đổi hành vi:** Gunicorn dùng worker `gthread` để giữ kết nối với Nginx; backend giữ lại kết nối database và dùng cho request sau. Hai việc thiết kế chung: số kết nối cần giữ = số backend × số worker × số luồng, tính ở 5 backend và phải nhỏ hơn `max_connections` của PostgreSQL. Số luồng chốt khi bắt đầu PR.
+
+**Thứ tự, đo sau mỗi bước bằng cùng một kiểu tải:**
+1. Đo hiện trạng: request mỗi giây, độ trễ, CPU của LB, backend và database.
+2. Đổi worker của Gunicorn và giữ kết nối database.
+3. Đo lại như bước 1.
+4. LB vẫn nghẽn trước backend thì tăng LB từ 1 lên 2 CPU, rồi đo lại. Không tăng trước, vì sẽ che mất nguyên nhân.
+
+**Trường hợp phải xử lý:**
+- Kết nối database đã chết vì failover, hoặc vì HAProxy cắt kết nối rảnh sau 60 giây: app mở lại, không trả lỗi cho khách. Lệnh ghi không được tự chạy lại nếu không chắc lần trước đã hỏng.
+- Backend đóng kết nối rảnh đúng lúc Nginx gửi request: thời gian giữ của backend phải dài hơn của Nginx.
+- Hai luồng không được dùng chung một kết nối database cùng lúc.
+
+**Test:** kết nối được dùng lại ở cả hai chặng, kết nối chết khi rảnh, primary đổi máy, nhiều luồng cùng lúc, giao dịch lỗi không để lại trạng thái cho request sau.
+**Chưa làm:** `least_conn` cho Nginx, vì ở L5 request đã chia đều cho các backend.
+**Xong khi:** có bảng số đo trước và sau. Nếu backend trở thành chỗ nghẽn đầu tiên thì thử lại vòng lặp tự scale bằng tải thật qua VIP, việc L5 chưa làm được.
 
 ### PR 15: Workflow 00
 
