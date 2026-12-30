@@ -11,4 +11,4 @@ RUN systemctl enable docker
 VOLUME /var/lib/docker
 
 FROM machine AS loadbalancer
-RUN apt-get install -y --no-install-recommends keepalived nginx psmisc
+RUN apt-get install -y --no-install-recommends keepalived nginx procps psmisc

@@ -95,15 +95,20 @@ haproxy is-active "$first"
 database_port_answers
 ok "systemd restarts a crashed HAProxy before the address moves"
 
+haproxy disable "$first"
+docker restart "$first" >/dev/null
+wait_for_holder "$second"
+require_holder_for "$second" 8
+ok "a restarted load balancer without HAProxy leaves the address where it is"
+
+haproxy enable "$first"
+haproxy start "$first"
+wait_for_holder "$first"
 docker restart "$first" >/dev/null
 wait_for_holder "$second"
 wait_for_holder "$first"
-started="$(docker exec "$first" systemctl show keepalived --property=ActiveEnterTimestampMonotonic --value)"
-waited="$(seconds_since "$(awk -v started="$started" 'BEGIN {printf "%.1f", started / 1000000}')")"
-echo "The restarted load balancer took the address $waited seconds after Keepalived started"
-awk -v waited="$waited" 'BEGIN {exit !(waited >= 8)}'
 database_port_answers
-ok "a restarted load balancer waits for its HAProxy before it takes the address"
+ok "a restarted load balancer takes the address back with HAProxy listening"
 
 keepalived_password=ci-other
 play deploy/app --limit lb-01
