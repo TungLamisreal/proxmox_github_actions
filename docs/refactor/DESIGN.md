@@ -224,6 +224,8 @@ Sau 01, `/` là trang mặc định của Nginx. Giao diện MeowCloud chỉ có
 | 05 migrate, bước đầu | Không | File lệch với Proxmox, không hỏi được Proxmox | `check_machines.py` | Fail-closed trước khi sửa schema | Thủ công: xử lý 03 hoặc 04 dở dang trước |
 | 05 migrate | Schema DB | Migration lỗi | Mã lỗi của lệnh `migrate` | Fail-closed, forward-fix | Thủ công |
 | 05 deploy, verify | Container ứng dụng, upstream của LB | Máy không khỏe, VIP trả sai version | Healthcheck từng máy, image đang chạy, VIP | Rollback về `app-release.json` rồi kiểm tra lại; workflow vẫn đỏ | Tự động |
+| Backend, lúc đang chạy | Không | Kết nối database giữ sẵn đã chết: HAProxy cắt sau 60 giây rảnh, primary đổi máy | `SELECT 1` trước mỗi lần dùng, chờ tối đa vài giây | Mở kết nối mới trước khi chạy lệnh thật; không mở được thì trả `503` | Tự động |
+| Backend, lúc đang chạy | Dữ liệu của khách | Mất kết nối giữa một lệnh ghi | Lỗi từ `psycopg2` | Fail-closed: trả `503`, không tự ghi lại vì database có thể đã ghi | Thủ công: khách kiểm tra rồi gửi lại |
 | 05 rollback | Như trên | Bản cũ cũng không khỏe | Cùng playbook kiểm tra | Fail-closed, máy lỗi ở lại trạng thái `down` | Thủ công |
 | 03 create | LXC mới | Apply dở dang | `attempted` và không `applied` | Fail-closed; lần sau dừng vì máy đã có trên Proxmox mà chưa ghi vào capacity | Thủ công |
 | 03 configure, verify | LXC mới, upstream LB, target Prometheus | Cài đặt lỗi, máy không khỏe | Healthcheck 3 lớp | Bù trừ: lưu chẩn đoán, gỡ khỏi LB và Prometheus, xóa đúng VMID vừa tạo, kiểm tra pool cũ | Tự động |
