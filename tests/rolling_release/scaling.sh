@@ -43,7 +43,8 @@ check
 require_no_failed_request scaling
 ok "two machines were added and removed without a failed request"
 
-docker exec "$database" psql -U postgres -qc "ALTER DATABASE app ALLOW_CONNECTIONS false"
+docker exec "$database" psql -U postgres -qAt -c "ALTER DATABASE app ALLOW_CONNECTIONS false" \
+  -c "SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE datname = 'app'"
 with_database="$(answers /api/db-health)" without_database="$(answers /api/version)"
 if play checks/pools --limit loadbalancers -e pools_machines=backend-01; then
   echo "::error::A backend without a database passed the check" && exit 1

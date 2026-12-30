@@ -85,7 +85,7 @@
 | | 13 | **Vòng lặp tự scale** thay webhook → lab L5 | Xong (PR 76), lab L5 đạt |
 | Hoàn thiện | Lab | Đổi card mạng cả ba node sang `vmxnet3`, bỏ USB (không có code) | Xong, đã thử tải |
 | | 14 | Keepalived theo dõi HAProxy | Xong (PR 78); thử trên cụm thật ở L6 |
-| | 14b | Giữ sẵn kết nối: Nginx → backend → database, rồi đo lại CPU của LB | Chưa làm |
+| | 14b | Giữ sẵn kết nối: Nginx → backend → database, rồi đo lại CPU của LB | Code xong, chờ CI; chưa đo trên cụm |
 | | 15 | **Workflow 00** | Chưa làm |
 | | 16 | Siết quyền truy cập Proxmox → lab L6 | Chưa làm |
 | | 17 | Dọn dẹp và tài liệu | Chưa làm |
@@ -1209,6 +1209,28 @@ Chưa đo chặng (1) góp bao nhiêu vào 92% của LB. Vì LB và database ngh
 **Chưa làm:** `least_conn` cho Nginx, vì ở L5 request đã chia đều cho các backend.
 **Tùy chọn, không bắt buộc:** cho cả hai LB cùng làm việc bằng hai VIP, một cho web và một cho database, mỗi LB giữ một VIP và dự phòng cho VIP kia. Cách này tăng sức chứa chứ không tăng độ sẵn sàng: một LB chết thì máy còn lại vẫn gánh hết. Chỉ xem xét nếu bước 4 cho thấy LB vẫn nghẽn.
 **Xong khi:** có bảng số đo trước và sau. Nếu backend trở thành chỗ nghẽn đầu tiên thì thử lại vòng lặp tự scale bằng tải thật qua VIP, việc L5 chưa làm được.
+
+**Đã chốt khi làm (2026-12-31)**
+
+| Chọn | Vì sao |
+|---|---|
+| Gunicorn `gthread`, 2 worker × 4 luồng | 2 worker để dùng hết 2 CPU, luồng để một request chờ database không chặn request khác |
+| `--keep-alive=75` | Nginx bỏ kết nối rảnh sau 60 giây; backend phải giữ lâu hơn |
+| Pool của SQLAlchemy, không tự viết | Đã có sẵn trong image cho migration; tự kiểm tra kết nối trước khi dùng và dọn giao dịch dở. Câu SQL trong `app.py` giữ nguyên |
+| `pool_size=0`, tức là không đặt giới hạn riêng | Mỗi luồng chỉ mượn một kết nối một lúc, nên số luồng của Gunicorn đã là giới hạn. Con số chỉ nằm ở một chỗ |
+| `tcp_user_timeout=3000` | Database mất mạng mà không đóng kết nối thì kết nối giữ sẵn có thể treo rất lâu. Trả lời trong vài giây, trước mức 10 giây của Nginx |
+
+Tối đa 5 backend × 2 × 4 = 40 kết nối. Repo không đặt `max_connections`, mặc định của PostgreSQL là 100. Test so số kết nối đo được với `max_connections` chia cho số backend tối đa trong `cluster.json`.
+
+**Khác trước ở một chỗ:** lệnh ghi bị mất kết nối giữa chừng trả `503`, trước đây trả `500`. Cả hai đều không tự ghi lại.
+
+**File test**
+- `tests/smoke_connections.sh`, chạy trong workflow 05 khi mở PR: PostgreSQL thật, gồm kết nối bị cắt lúc rảnh, database sập, lệnh ghi mất kết nối, database mất mạng, và hai request cách nhau 65 giây trên cùng một kết nối.
+- `tests/smoke_database.sh`: phần dựng database chung cho hai file `smoke`.
+- `upgrade.sh`: Nginx thật còn giữ kết nối tới backend sau khi hết tải.
+- `scaling.sh`: đoạn giả lập mất database phải ngắt cả kết nối đang giữ, vì chỉ cấm kết nối mới thì app vẫn chạy bằng kết nối cũ.
+
+**Đã kiểm chứng trên Windows:** 11 tình huống với một server PostgreSQL giả. Code cũ mở 200 kết nối cho 200 request, code mới mở 4. **Chưa kiểm chứng:** PostgreSQL và Gunicorn thật (chờ CI), CPU của LB và database (chờ đo trên cụm), hai worker có nhận việc đều nhau không khi Nginx giữ kết nối.
 
 ### PR 15: Workflow 00
 

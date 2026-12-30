@@ -9,4 +9,4 @@ COPY app.py models.py alembic.ini /app/
 COPY migrations/ /app/migrations/
 COPY --chmod=755 migrate /usr/local/bin/migrate
 EXPOSE 5000
-CMD ["gunicorn", "--workers=2", "--bind=0.0.0.0:5000", "app:app"]
+CMD ["gunicorn", "--worker-class=gthread", "--workers=2", "--threads=4", "--keep-alive=75", "--bind=0.0.0.0:5000", "app:app"]

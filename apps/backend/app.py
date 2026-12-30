@@ -4,12 +4,13 @@ import os
 import socket
 from decimal import Decimal, InvalidOperation
 from functools import wraps
-from contextlib import closing
+from contextlib import closing, contextmanager
 
 import psycopg2
 from psycopg2 import errors
 from psycopg2.extras import RealDictCursor
 from flask import Flask, jsonify, request
+from sqlalchemy import create_engine
 
 app = Flask(__name__)
 app.config['MAX_CONTENT_LENGTH'] = 32768
@@ -33,12 +34,24 @@ TABLES = {
 }
 
 
-def db_connection():
+def open_connection():
     if not all((DB_HOST, DB_NAME, DB_USER, DB_PASSWORD)):
         raise RuntimeError('Database not configured')
     return psycopg2.connect(host=DB_HOST, port=DB_PORT, dbname=DB_NAME,
                             user=DB_USER, password=DB_PASSWORD,
-                            connect_timeout=3, application_name='meowcloud-crud')
+                            connect_timeout=3, tcp_user_timeout=3000,
+                            application_name='meowcloud-crud')
+
+
+database = create_engine('postgresql+psycopg2://', creator=open_connection,
+                         pool_size=0, pool_pre_ping=True)
+
+
+@contextmanager
+def transaction():
+    with closing(database.raw_connection()) as conn:
+        yield conn
+        conn.commit()
 
 
 def require_demo_token(fn):
@@ -94,7 +107,7 @@ def body_for(table):
 
 
 def query_rows(sql, params=(), *, one=False):
-    with closing(db_connection()) as conn, conn:
+    with transaction() as conn:
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
             cur.execute(sql, params)
             return dict(cur.fetchone()) if one and cur.rowcount else (
@@ -128,7 +141,7 @@ def db_health():
 @app.get('/stats')
 @require_demo_token
 def stats():
-    with closing(db_connection()) as conn, conn:
+    with transaction() as conn:
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
             cur.execute('SELECT (SELECT count(*) FROM categories) AS categories, '
                         '(SELECT count(*) FROM products) AS products, '
@@ -147,7 +160,7 @@ def low_stock_report():
     threshold = int(raw)
     if threshold > 1000:
         raise ValueError('Threshold must be an integer in range 0 to 1000')
-    with closing(db_connection()) as conn, conn:
+    with transaction() as conn:
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
             cur.execute('SELECT count(*) AS total FROM products WHERE stock <= %s', (threshold,))
             total = cur.fetchone()['total']
@@ -176,7 +189,7 @@ def create_record(table):
     if table not in TABLES:
         return jsonify(error='Bảng không tồn tại'), 404
     fields = body_for(table)
-    with closing(db_connection()) as conn, conn:
+    with transaction() as conn:
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
             if table == 'orders':
                 cur.execute('SELECT price FROM products WHERE id = %s', (fields['product_id'],))
@@ -197,7 +210,7 @@ def update_record(table, record_id):
     if table not in TABLES:
         return jsonify(error='Bảng không tồn tại'), 404
     fields = body_for(table)
-    with closing(db_connection()) as conn, conn:
+    with transaction() as conn:
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
             if table == 'orders':
                 cur.execute('SELECT price FROM products WHERE id = %s', (fields['product_id'],))
@@ -224,7 +237,7 @@ def update_record(table, record_id):
 def delete_record(table, record_id):
     if table not in TABLES:
         return jsonify(error='Bảng không tồn tại'), 404
-    with closing(db_connection()) as conn, conn:
+    with transaction() as conn:
         with conn.cursor() as cur:
             cur.execute(f'DELETE FROM {table} WHERE id = %s', (record_id,))
             if not cur.rowcount:

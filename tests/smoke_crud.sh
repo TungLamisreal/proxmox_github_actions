@@ -1,42 +1,16 @@
 #!/usr/bin/env bash
-set -Eeuo pipefail
+# shellcheck source=tests/smoke_database.sh
+source "$(dirname "$0")/smoke_database.sh"
 MIGRATION_IMAGE="${1:?image that runs the migration}"
 APP_IMAGE="${2:?image that serves the requests}"
 VERSION="${3:?version that the application must report}"
-NETWORK=meow-crud-ci
-TOKEN=ci-ephemeral-token-123
-PASSWORD=ci-only-postgres-password
-SETTINGS=(-e DB_HOST=meow-pg-crud-ci -e DB_PORT=5432 -e DB_NAME=meowcloud_demo -e DB_USER=meowcrud -e "DB_PASSWORD=$PASSWORD")
 
-cleanup() {
-  docker rm -f meow-be-crud-ci meow-pg-crud-ci >/dev/null 2>&1 || true
-  docker network rm "$NETWORK" >/dev/null 2>&1 || true
-}
-trap cleanup EXIT
-
-docker network create "$NETWORK" >/dev/null
-docker run -d --rm --network "$NETWORK" --name meow-pg-crud-ci \
-  -e "POSTGRES_PASSWORD=$PASSWORD" postgres:15-alpine >/dev/null
-for _ in $(seq 1 60); do
-  docker exec meow-pg-crud-ci pg_isready -q -h 127.0.0.1 && break
-  sleep 1
-done
-docker exec meow-pg-crud-ci psql -q -U postgres -v ON_ERROR_STOP=1 \
-  -c "CREATE ROLE meowcrud LOGIN PASSWORD '$PASSWORD'" -c "CREATE DATABASE meowcloud_demo OWNER meowcrud"
-
+start_database
 for attempt in first second; do
-  docker run --rm --network "$NETWORK" "${SETTINGS[@]}" "$MIGRATION_IMAGE" migrate
+  migrate "$MIGRATION_IMAGE"
   echo "OK: $attempt migration"
 done
-
-docker run -d --rm --network "$NETWORK" --name meow-be-crud-ci -p 127.0.0.1:18095:5000 \
-  "${SETTINGS[@]}" -e "DEMO_TOKEN=$TOKEN" "$APP_IMAGE" >/dev/null
-
-API=http://127.0.0.1:18095
-for _ in $(seq 1 45); do
-  curl -fsS "$API/db-health" >/dev/null 2>&1 && break
-  sleep 1
-done
+start_backend "$APP_IMAGE"
 
 curl -fsS "$API/health" | jq -e '.status == "UP"'
 curl -fsS "$API/version" | jq -e --arg version "$VERSION" '.version == $version'
