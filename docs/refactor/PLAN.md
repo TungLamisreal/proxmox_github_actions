@@ -84,7 +84,7 @@
 | | 12 | **Workflow 04** → lab L4 | Xong (PR 73, 74), lab L4 đạt |
 | | 13 | **Vòng lặp tự scale** thay webhook → lab L5 | Xong (PR 76), lab L5 đạt |
 | Hoàn thiện | Lab | Đổi card mạng cả ba node sang `vmxnet3`, bỏ USB (không có code) | Xong, đã thử tải |
-| | 14 | Keepalived theo dõi HAProxy | Chưa làm |
+| | 14 | Keepalived theo dõi HAProxy | Đã viết, chờ file Vault và CI |
 | | 14b | Giữ sẵn kết nối: Nginx → backend → database, rồi đo lại CPU của LB | Chưa làm |
 | | 15 | **Workflow 00** | Chưa làm |
 | | 16 | Siết quyền truy cập Proxmox → lab L6 | Chưa làm |
@@ -1063,11 +1063,52 @@ Sau L5 vòng lặp để tắt. Chỉ bật lâu dài sau khi merge cuối, cài
 
 ### PR 14: Keepalived theo dõi HAProxy
 
-**Lý do:** vấn đề 7 trong DESIGN.md.
-**File:** role `loadbalancer`, Vault.
-**Đổi hành vi:** mất HAProxy thì priority giảm đủ để VIP chuyển node. `auth_pass` chuyển vào Vault với giá trị mới, vì giá trị cũ đã nằm trong lịch sử public.
-**Lưu ý:** HAProxy do workflow 06 cấu hình. Nếu luôn bật kiểm tra thì cả hai LB bị giảm priority ngay sau khi chạy 01. Chỉ bật khi HAProxy đã được cấu hình.
-**Test:** nội dung cấu hình khi có và không có HAProxy. Failover trên lab ở L6.
+**Lý do:** vấn đề 7 trong DESIGN.md. Ví dụ: lb-01 giữ VIP và HAProxy ở đó chết. Keepalived chỉ hỏi Nginx, thấy còn sống nên giữ VIP. App mất đường tới database dù HAProxy trên lb-02 vẫn khỏe.
+
+**Đổi hành vi**
+
+| | Trước | Sau |
+|---|---|---|
+| HAProxy trên LB giữ VIP chết | VIP đứng yên | LB đó còn 80 điểm, thấp hơn 90, VIP sang LB kia |
+| Mật khẩu Keepalived | Nằm trong code, đã lộ trong lịch sử Git | Giá trị mới trong Vault, `vault_keepalived_password` |
+| Địa chỉ VIP trong role | Viết cứng | Lấy từ `cluster.json` |
+
+**Khi nào thì kiểm tra HAProxy:** `keepalived.conf` do role `loadbalancer` ghi, qua `app.yml` ở 01, 03 và 04. HAProxy do 06 cài. Vì vậy file cấu hình luôn giống nhau, còn script `check_haproxy.sh` tự hỏi lúc chạy:
+
+```
+haproxy.cfg có mục postgres_primary chưa?
+   ├ chưa → đạt, vì 06 chưa chạy
+   └ rồi  → tiến trình haproxy còn sống? còn: đạt / mất: trừ 20 điểm
+```
+
+Chạy lại 01, 03, 04 không làm mất phần kiểm tra, và 06 không cần biết Keepalived. PR 15 cài sẵn HAProxy vào template cũng không gây báo nhầm. Unit test render đúng template của 06 rồi đưa cho script, nên đổi tên mục đó ở một bên sẽ làm CI đỏ.
+
+**Các quyết định**
+- **VIP quay về sau 5 lần kiểm tra đạt, cách nhau 2 giây.** Mỗi lần VIP đổi máy thì kết nối đang mở bị đứt, nên không quay về ngay.
+- **`init_fail`:** máy vừa bật bị coi là chưa khỏe cho tới khi HAProxy chứng minh được. Không có nó, lb-01 có thể lấy lại VIP trước khi HAProxy biết máy nào là primary.
+- **Không dùng `nopreempt`:** nó cũng ngăn lb-02 lấy VIP khi lb-01 chỉ bị trừ điểm.
+- **Không có primary thì VIP đứng yên:** LB kia cũng thấy đúng các database đó, chuyển không giúp gì.
+- **Mật khẩu đúng 8 ký tự**, vì Keepalived bỏ phần sau ký tự thứ 8. Nó đi dạng chữ thường trong mạng: tránh cấu hình nhầm, không chặn được kẻ tấn công.
+
+**Chấp nhận:** Nginx của lb-01 và HAProxy của lb-02 cùng chết thì VIP ở lại lb-01 và web hỏng. Đây là hai lỗi cùng lúc.
+
+**File:** role `loadbalancer`, `ansible/group_vars/loadbalancers/vault.yml`, `tests/test_ansible_roles.py`, `tests/rolling_release/failover.sh`, `ci.yml`. Không chạm `apps/**`.
+
+**Test**
+
+| Tầng | Kiểm tra |
+|---|---|
+| Unit | Nguồn của VIP và mật khẩu, máy giữ VIP theo từng tổ hợp hỏng, kết quả của script ở bốn trạng thái |
+| CI, `failover.sh` với Keepalived và HAProxy thật | 01 → 06 → 01; dừng, bật lại; dừng cả hai; giết đột ngột; khởi động lại lb-01; hai LB khác mật khẩu |
+| Lab L6 | Chuyển VIP trên cụm thật |
+
+- [x] Unit test và code
+- [ ] Chủ repo tạo file Vault. Thiếu file này thì test đỏ, và 01, 03, 04 dừng ở bước cấu hình LB
+- [ ] CI xanh, ghi thời gian VIP chuyển đo được vào đây
+
+**Kiểm tra trước khi tin L6:** luật `sg_lb` nằm trong Proxmox, không có trong repo, nên chưa biết hai LB có nghe được nhau không. Khi cụm bật, xem `ip -4 address show eth0` trên cả hai LB: VIP chỉ được nằm trên một máy. Nếu cả hai cùng có thì phải sửa firewall trước.
+
+**Hoàn tác:** revert PR rồi chạy lại `app.yml` cho LB.
 
 ### Việc lab: đổi card mạng cả ba node
 
@@ -1152,6 +1193,7 @@ Chưa đo chặng (1) góp bao nhiêu vào 92% của LB. Vì LB và database ngh
 
 **Test:** kết nối được dùng lại ở cả hai chặng, kết nối chết khi rảnh, primary đổi máy, nhiều luồng cùng lúc, giao dịch lỗi không để lại trạng thái cho request sau.
 **Chưa làm:** `least_conn` cho Nginx, vì ở L5 request đã chia đều cho các backend.
+**Tùy chọn, không bắt buộc:** cho cả hai LB cùng làm việc bằng hai VIP, một cho web và một cho database, mỗi LB giữ một VIP và dự phòng cho VIP kia. Cách này tăng sức chứa chứ không tăng độ sẵn sàng: một LB chết thì máy còn lại vẫn gánh hết. Chỉ xem xét nếu bước 4 cho thấy LB vẫn nghẽn.
 **Xong khi:** có bảng số đo trước và sau. Nếu backend trở thành chỗ nghẽn đầu tiên thì thử lại vòng lặp tự scale bằng tải thật qua VIP, việc L5 chưa làm được.
 
 ### PR 15: Workflow 00
@@ -1199,7 +1241,7 @@ Chủ repo bật cụm khi được báo, và tự chạy hoặc duyệt từng 
 | L3 | PR 10 | 05 deploy, rồi deploy image lỗi để thử rollback | VIP không khỏe sau rollback |
 | L4 | PR 12 | 03 rồi 04. Cố ý gây lỗi healthcheck để thử `compensate` | Pool cũ hoặc VIP không khỏe |
 | L5 | PR 13 | Tạo tải thật, xem hệ thống tự thêm rồi tự bớt máy | Vòng lặp gọi sai pool hoặc gọi lặp |
-| L6 | PR 16 | Dừng HAProxy xem VIP chuyển. Chạy trọn 02 → 00 → 01 → 06 → 05 → 03/04 | Bất kỳ bước nào đỏ |
+| L6 | PR 16 | Xem VIP chỉ nằm trên một LB, rồi dừng HAProxy xem VIP chuyển. Chạy trọn 02 → 00 → 01 → 06 → 05 → 03/04 | Bất kỳ bước nào đỏ |
 
 **Chuẩn bị L1, làm một lần**
 1. Dừng `meowcloud-webhook.service`.
