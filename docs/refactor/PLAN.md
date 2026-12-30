@@ -85,7 +85,7 @@
 | | 13 | **Vòng lặp tự scale** thay webhook → lab L5 | Xong (PR 76), lab L5 đạt |
 | Hoàn thiện | Lab | Đổi card mạng cả ba node sang `vmxnet3`, bỏ USB (không có code) | Xong, đã thử tải |
 | | 14 | Keepalived theo dõi HAProxy | Xong (PR 78); thử trên cụm thật ở L6 |
-| | 14b | Giữ sẵn kết nối: Nginx → backend → database, rồi đo lại CPU của LB | CI xanh (PR 79); chưa đo trên cụm |
+| | 14b | Giữ sẵn kết nối: Nginx → backend → database, rồi đo lại CPU của LB | Đã đo trên cụm (PR 79); còn quyết định LB 1 hay 2 CPU |
 | | 15 | **Workflow 00** | Chưa làm |
 | | 16 | Siết quyền truy cập Proxmox → lab L6 | Chưa làm |
 | | 17 | Dọn dẹp và tài liệu | Chưa làm |
@@ -1242,7 +1242,39 @@ Tối đa 5 backend × 2 × 4 = 40 kết nối. Repo không đặt `max_connecti
 | Nâng cấp dưới tải | 15.948 request, 0 lỗi; sau đó Nginx giữ 16 kết nối rảnh tới backend |
 | Thêm và bớt máy dưới tải | 29.448 request, 0 lỗi |
 
-**Chưa kiểm chứng:** CPU của LB và database có giảm không, và hai worker có nhận việc đều nhau không khi Nginx giữ kết nối. Cả hai phải đo trên cụm. Số request trong CI không dùng để so tốc độ: các lần chạy dài khác nhau và bộ tải tự nghỉ giữa các request.
+Số request trong CI không dùng để so tốc độ: các lần chạy dài khác nhau và bộ tải tự nghỉ giữa các request.
+
+**Đã đo trên cụm thật, đêm 30/12/2026 (giờ UTC)**
+
+[Workflow 05](https://github.com/TungLamisreal/proxmox_github_actions/actions/runs/52864918316) đưa bản `99e596e` lên thay bản `9984cba`. Trong lúc thay, 2.061 request qua VIP đều trả `200`.
+
+Hai lần đo dùng cùng một script: 8 luồng `curl` từ CT120 qua VIP, khoảng 75 giây mỗi đường, 3 backend. CPU lấy từ Proxmox. Cả bốn lượt không có request lỗi.
+
+| | `/api/version` trước | sau | `/api/db-health` trước | sau |
+|---|---|---|---|---|
+| Request/giây | 1.120 | **1.597** | 101 | **471** |
+| Trung vị | 6,3 ms | 4,0 ms | 57,4 ms | 14,5 ms |
+| p95 | 10,7 ms | 9,2 ms | 110,8 ms | 24,9 ms |
+| CPU LB | 90% | 71% | 61% | 76% |
+| CPU từng backend | 29, 34, 44% | 47, 55, 62% | 14, 16, 18% | 25, 30, 36% |
+| CPU db-01 | 7% | 7% | 96% | 57% |
+| CPU của LB cho một request | 0,80 ms | **0,45 ms** | 6,06 ms | **1,62 ms** |
+| CPU của db-01 cho một request | | | 18,98 ms | **2,43 ms** |
+
+LB ở bài `/api/db-health` tăng từ 61% lên 76% vì phục vụ gấp 4,7 lần số request. Tính trên từng request thì LB giảm 73%, db-01 giảm 87%.
+
+Hai worker trên backend-01 dùng 55 và 55 giây CPU trong cả bài đo, tức là chia việc đều. Hai backend còn lại chưa xem.
+
+**LB vẫn là chỗ nghẽn đầu tiên, theo ước tính.** 8 luồng chưa làm máy nào đầy, nên bảng dưới là phép nhân tỉ lệ từ số đo, chưa phải kết quả thử:
+
+| Khi LB chạm 100% | Request/giây | Backend trung bình | db-01 |
+|---|---|---|---|
+| `/api/version` | khoảng 2.240 | 77% | |
+| `/api/db-health` | khoảng 620 | 40% | 75% |
+
+Ngưỡng thêm backend là 66%. Với request không hỏi database, backend chạm ngưỡng khi LB khoảng 86%, nên vòng lặp tự scale đã có thể kích hoạt. Với request có hỏi database, LB đầy trước.
+
+**Chưa làm:** bước 4 (LB từ 1 lên 2 CPU rồi đo lại) và thử tải đến khi có máy đầy.
 
 ### PR 15: Workflow 00
 
