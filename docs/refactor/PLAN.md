@@ -82,8 +82,10 @@
 | Ứng dụng | 10 | **Workflow 05** → lab L3 | Xong (PR 65) |
 | Autoscale | 11 | **Workflow 03** | Xong, đã chạy thật |
 | | 12 | **Workflow 04** → lab L4 | Xong (PR 73, 74), lab L4 đạt |
-| | 13 | **Vòng lặp tự scale** thay webhook → lab L5 | Code xong, chờ CI và lab L5 |
+| | 13 | **Vòng lặp tự scale** thay webhook → lab L5 | Xong (PR 76), lab L5 đạt |
 | Hoàn thiện | 14 | Keepalived theo dõi HAProxy | Chưa làm |
+| | Lab | Đổi card mạng cả ba node sang `vmxnet3`, bỏ USB (không có code) | Chưa làm |
+| | 14b | Connection pool cho backend | Chưa làm |
 | | 15 | **Workflow 00** | Chưa làm |
 | | 16 | Siết quyền truy cập Proxmox → lab L6 | Chưa làm |
 | | 17 | Dọn dẹp và tài liệu | Chưa làm |
@@ -898,7 +900,7 @@ Lần đầu của bước 4 treo ở "Set up job" vì Ceph mất quorum, bị h
 ### PR 13: Vòng lặp autoscale thay webhook
 
 **Lý do:** vấn đề 2 và 9 trong DESIGN.md. Không còn cổng 5000 nên không cần token cho webhook.
-**Trạng thái:** thiết kế duyệt và code xong ngày 2026-12-30 trên branch `rebuild-autoscaler`, chờ CI và lab L5.
+**Trạng thái:** đã merge (PR 76). Lab L5 chạy ngày 2026-12-30 từ `rebuild`, đạt với tải CPU tạo ngay trong backend. Tải qua mạng không đủ để kích hoạt, xem kết quả bên dưới.
 
 ```
 CT120: meowcloud-autoscaler.service, mỗi 15 giây
@@ -995,7 +997,7 @@ journalctl -fu meowcloud-autoscaler
 sudo install -m 600 -o github-runner /dev/stdin /etc/meowcloud-autoscaler/github-token
 ```
 
-*5. Tạo tải, ở một terminal khác trên CT120.* `/api/version` chỉ tốn CPU của backend, không hỏi database. Lệnh tự dừng sau 20 phút; Ctrl+C để dừng sớm. Xem CPU backend trên dashboard. Sau 2 phút chưa quá 66% thì dừng và chạy lại với số 6 tăng thêm 2.
+*5. Tạo tải, ở một terminal khác trên CT120.* **Đừng dùng lại lệnh này khi các node còn card `e1000`:** ở L5 nó không đủ kích hoạt, và một biến thể của nó trùng lúc node2 rớt mạng. `/api/version` chỉ tốn CPU của backend, không hỏi database. Lệnh tự dừng sau 20 phút; Ctrl+C để dừng sớm. Xem CPU backend trên dashboard. Sau 2 phút chưa quá 66% thì dừng và chạy lại với số 6 tăng thêm 2.
 
 ```
 seq 6 | timeout 1200 xargs -P 6 -I{} curl -s -o /dev/null "http://192.168.150.100/api/version?n=[1-100000000]"
@@ -1024,6 +1026,41 @@ Không vào được CT120: tắt workflow `03` và `04` ở trang Actions trên
 
 Sau L5 vòng lặp để tắt. Chỉ bật lâu dài sau khi merge cuối, cài lại với ref mặc định `main`.
 
+**Kết quả lab L5** (giờ UTC, ngày 2026-12-30)
+
+*Vòng lặp tự thêm rồi tự bớt máy.* Tải là một phép tính lặp trong 3 backend, ưu tiên thấp nhất, giữ mỗi CPU khoảng 75%. Không ai bấm workflow.
+
+| Lúc | Thấy gì |
+|---|---|
+| 12:19:18 | Bật tải |
+| 12:21:13 | CPU thấp nhất trong 60 giây là 72% → gọi `03` cho tổng 4 backend, 3 frontend |
+| 12:21:15 → 12:24:50 | `03` xanh ([run](https://github.com/TungLamisreal/proxmox_github_actions/actions/runs/52748856924)); lúc chạy, vòng lặp báo `03-autoscale-backend.yml is not finished` |
+| 12:24:57 | `the machines fit the load`, 4 máy, CPU trung bình 55%, không gọi thêm |
+| 12:26:26 | Tắt tải |
+| 12:32:03 | 40 request qua VIP chia đều 10 cho mỗi máy, gồm cả máy mới |
+| 12:36:45 | 600 giây qua dùng nhiều nhất 1,9 core → gọi `04` cho tổng 3 backend |
+| 12:36:47 → 12:39:44 | `04` xanh ([run](https://github.com/TungLamisreal/proxmox_github_actions/actions/runs/52751361510)) |
+| 12:39:54 | Về 3 backend, 3 frontend, đứng yên |
+
+Đúng một lần gọi `03` và một lần gọi `04`. 456 request thử qua VIP không lỗi, etcd không đổi leader, Ceph luôn `HEALTH_OK`. Sau đó vòng lặp đã tắt và bỏ tự bật khi khởi động.
+
+*Trước đó, bốn lần tạo tải qua mạng đều chưa tới 66%*
+
+| Tải | CPU backend cao nhất | Nghẽn ở |
+|---|---|---|
+| `/api/version` qua VIP, 6 → 12 luồng | 47% | LB chính (1 CPU), 92% |
+| Trộn `/api/db-health` và `/api/version` | 15% | db-01, 89%; mỗi request mở một kết nối mới |
+| `/version` thẳng vào backend | 53% | Bên gửi: CT120, khoảng 150% của 2 CPU |
+| Như trên, kèm 90 header | 59% | Dừng sớm vì sự cố bên dưới |
+
+*Sự cố 12:12:45–12:12:52:* node2 rớt khỏi đường chính của cụm Proxmox khoảng 6 giây, etcd đổi leader vài lần, một `/api/db-health` trả `503`. db-01 vẫn là primary. Xảy ra khoảng 10 giây sau khi bật lần tải thứ tư. Chưa chứng minh được nguyên nhân; xem việc lab đổi card mạng.
+
+*Thay đổi trên cụm ngoài repo:* CT120 tăng từ 1 lên 2 CPU (`pct set 120 --cores 2`), vì lúc chạy workflow tiến trình phải chờ CPU tới khoảng 39% thời gian. CT120 không nằm trong Terraform.
+
+*Lưu ý khi cài lại:* `git archive` trên Windows thêm ký tự CR làm `install.sh` hỏng. Dùng `git -c core.autocrlf=false archive`.
+
+**Chưa kiểm chứng:** khách thật qua VIP đủ làm hệ thống tự scale; frontend tự scale; thêm 2 máy trong một lần gọi; vòng lặp bù máy chết; khóa sau hai run đỏ trên GitHub thật. Với app hiện tại, database và LB nghẽn trước backend, nên tự thêm backend chưa làm app phục vụ được nhiều khách hơn.
+
 ### PR 14: Keepalived theo dõi HAProxy
 
 **Lý do:** vấn đề 7 trong DESIGN.md.
@@ -1031,6 +1068,42 @@ Sau L5 vòng lặp để tắt. Chỉ bật lâu dài sau khi merge cuối, cài
 **Đổi hành vi:** mất HAProxy thì priority giảm đủ để VIP chuyển node. `auth_pass` chuyển vào Vault với giá trị mới, vì giá trị cũ đã nằm trong lịch sử public.
 **Lưu ý:** HAProxy do workflow 06 cấu hình. Nếu luôn bật kiểm tra thì cả hai LB bị giảm priority ngay sau khi chạy 01. Chỉ bật khi HAProxy đã được cấu hình.
 **Test:** nội dung cấu hình khi có và không có HAProxy. Failover trên lab ở L6.
+
+### Việc lab: đổi card mạng cả ba node
+
+**Lý do:** card ảo `e1000` chỉ có một đường ngắt, dồn hết vào một CPU và dùng chung với thiết bị khác. `vmxnet3` có đường ngắt riêng, chia cho nhiều CPU.
+
+| Card | Mạng | Đang dùng chung ngắt với | node1, node2 | node3 |
+|---|---|---|---|---|
+| `nic0` | App, quản trị, đường chính của cụm Proxmox | Card âm thanh ảo | `e1000` | `e1000` |
+| `nic1` | Đường phụ của cụm Proxmox | USB (đã bỏ ở node3), card màn hình | `e1000` | `e1000` |
+| `nic2`, `nic3` | Ceph | `nic3` với USB | `e1000` | `vmxnet3` |
+
+**Hai sự cố ngày 2026-12-30:** `nic3` của node3 làm Ceph treo; ở lab L5, node2 rớt khỏi đường chính của cụm (đi qua `nic0`) khoảng 6 giây khi có tải mạng. Bộ đếm lỗi của card đều bằng 0, nên `e1000` mới là nghi phạm, chưa phải kết luận.
+
+**Khi nào:** sau PR 14, trước PR 14b, vì đo connection pool cần tải mạng. Chọn lúc không có workflow nào chạy và vòng lặp autoscale đang tắt.
+
+**Thứ tự:** node2 → node3 → node1. node1 làm cuối vì đang giữ CT120, LB chính và observer. Mỗi lần một node; node trước ổn mới sang node sau.
+
+Với mỗi node:
+1. Ceph `HEALTH_OK`, đủ 3 node, đủ 3 etcd, bản sao database không trễ.
+2. Database primary nằm trên node đó thì chuyển vai trò sang máy kia trước.
+3. Đặt cờ `noout` cho Ceph, tắt các máy bên trong, rồi tắt hẳn node.
+4. Chép file `.vmx` ra bản dự phòng. Đổi mọi `ethernetN.virtualDev` sang `vmxnet3`; đặt `usb.present` và `ehci.present` thành `FALSE`. Giữ nguyên địa chỉ MAC, vì tên card `nic0`–`nic3` gắn theo MAC.
+5. Bật node, kiểm tra tên card và IP, gỡ `noout`, chờ Ceph `HEALTH_OK`, rồi bật lại từng máy một.
+
+**Xong khi:** mọi card là `vmxnet3`, hai đường của cụm đều `connected`, và cùng một mức tải mạng không làm node nào rớt.
+**Hoàn tác:** tắt node, chép lại file `.vmx` dự phòng, bật lên.
+**Dừng nếu:** node không vào lại cụm, Ceph không về `HEALTH_OK`, hoặc database không còn primary.
+
+### PR 14b: Connection pool cho backend
+
+**Lý do:** mỗi request có hỏi database đang mở một kết nối mới. Ở lab L5, db-01 lên 89% CPU trong khi backend mới 15%, nên thêm backend không giúp gì cho loại tải này.
+**File:** `apps/backend/`.
+**Đổi hành vi:** mỗi worker giữ lại một kết nối và dùng cho request sau. 3 backend giữ 6 kết nối, 5 backend giữ 10.
+**Trường hợp phải xử lý:** kết nối đã chết vì failover, hoặc vì HAProxy cắt kết nối rảnh sau 60 giây. App phải mở lại, không trả lỗi cho khách; lệnh ghi không được tự chạy lại nếu không chắc lần trước đã hỏng.
+**Test:** kết nối được dùng lại, kết nối chết khi rảnh, primary đổi máy, giao dịch lỗi không để lại trạng thái cho request sau.
+**Đo lại:** cùng kiểu tải trước và sau khi sửa, ít kết nối mới hơn lần đo ở L5. Có số đo rồi mới quyết định `least_conn` cho Nginx và thêm CPU cho LB.
 
 ### PR 15: Workflow 00
 
