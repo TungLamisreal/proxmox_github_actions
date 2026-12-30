@@ -84,7 +84,7 @@
 | | 12 | **Workflow 04** → lab L4 | Xong (PR 73, 74), lab L4 đạt |
 | | 13 | **Vòng lặp tự scale** thay webhook → lab L5 | Xong (PR 76), lab L5 đạt |
 | Hoàn thiện | Lab | Đổi card mạng cả ba node sang `vmxnet3`, bỏ USB (không có code) | Xong, đã thử tải |
-| | 14 | Keepalived theo dõi HAProxy | Đã viết, chờ CI |
+| | 14 | Keepalived theo dõi HAProxy | Xong (PR 78); thử trên cụm thật ở L6 |
 | | 14b | Giữ sẵn kết nối: Nginx → backend → database, rồi đo lại CPU của LB | Chưa làm |
 | | 15 | **Workflow 00** | Chưa làm |
 | | 16 | Siết quyền truy cập Proxmox → lab L6 | Chưa làm |
@@ -1106,7 +1106,19 @@ Chạy lại 01, 03, 04 không làm mất phần kiểm tra, và 06 không cần
 - [x] Unit test và code
 - [x] Chủ repo tạo file Vault. Thiếu file này thì test đỏ, và 01, 03, 04 dừng ở bước cấu hình LB
 - [x] CI lần 1 đỏ (run 52846271599): image test thiếu `procps` nên không có `/bin/kill`, HAProxy không reload được. Chỉ sửa image test; image thật dựng từ `debian-12-standard`
-- [ ] CI xanh, ghi thời gian VIP chuyển đo được vào đây
+- [x] CI lần 2 xanh (run 52850296402), số đo trong container:
+
+| Tình huống | Đo được |
+|---|---|
+| Dừng HAProxy trên LB giữ VIP | Cổng 5432 đóng 5,7 giây; lần thử thứ hai VIP chuyển sau 6,8 giây |
+| Bật lại HAProxy | VIP quay về sau khoảng 11 giây |
+| Dừng cả hai HAProxy | VIP về lb-01, web vẫn phục vụ |
+| HAProxy bị giết đột ngột | systemd bật lại, VIP không đổi máy |
+| lb-01 khởi động lại, không có HAProxy | VIP ở lại lb-02 |
+| lb-01 khởi động lại, có HAProxy | VIP về sau 3,8 giây, cổng 5432 trả lời ngay |
+| Hai LB khác mật khẩu | Cả hai cùng giữ VIP; chạy lại playbook cho cả hai thì còn một |
+
+Kịch bản này không có database thật phía sau, nên chưa đo thời gian app ghi lại được.
 
 **Kiểm tra trước khi tin L6:** luật `sg_lb` nằm trong Proxmox, không có trong repo, nên chưa biết hai LB có nghe được nhau không. Khi cụm bật, xem `ip -4 address show eth0` trên cả hai LB: VIP chỉ được nằm trên một máy. Nếu cả hai cùng có thì phải sửa firewall trước.
 
