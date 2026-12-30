@@ -9,8 +9,10 @@ VAULT_PASSWORD_FILE = Path("/home/github-runner/.vault_pass")
 CREDENTIALS = ("TF_VAR_proxmox_api_url", "TF_VAR_proxmox_api_token_id", "TF_VAR_proxmox_api_token_secret")
 
 
-def webhook_is_active():
-    return subprocess.run(["systemctl", "is-active", "--quiet", "meowcloud-webhook.service"], check=False).returncode == 0
+def running_autoscaler():
+    service = "meowcloud-autoscaler.service"
+    if subprocess.run(["systemctl", "is-active", "--quiet", service], check=False).returncode == 0:
+        yield f"The autoscale loop is running. Stop {service} first."
 
 
 def missing_files(*paths):

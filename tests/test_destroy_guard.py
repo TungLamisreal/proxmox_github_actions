@@ -1,10 +1,12 @@
 import copy
 import os
 import time
+from types import SimpleNamespace
 
 import pytest
 
 import destroy_guard as guard
+from meowcloud import runner
 from meowcloud.config import load_cluster
 from meowcloud.runner import CREDENTIALS
 
@@ -22,7 +24,8 @@ def lab(tmp_path, monkeypatch):
     guests = [{"vmid": 271, "status": "running"}]
     monkeypatch.setattr(guard, "load_cluster", lambda: cluster)
     monkeypatch.setattr(guard, "BACKUP_DIRECTORY", backups)
-    monkeypatch.setattr(guard, "webhook_is_active", lambda: False)
+    services = set()
+    monkeypatch.setattr(runner.subprocess, "run", lambda command, check: SimpleNamespace(returncode=0 if command[-1] in services else 3))
     monkeypatch.setattr(guard, "api_get", lambda path: guests)
     for name in CREDENTIALS:
         monkeypatch.setenv(name, "test")
@@ -45,7 +48,7 @@ def lab(tmp_path, monkeypatch):
             os.utime(path, (modified, modified))
 
     lab = Lab()
-    lab.key, lab.guests = key, guests
+    lab.key, lab.guests, lab.services = key, guests, services
     return lab
 
 
@@ -89,9 +92,9 @@ def test_locked_machine_is_refused(lab, capsys):
     assert "151" in lab.problems(capsys)
 
 
-def test_active_webhook_is_refused(lab, monkeypatch, capsys):
-    monkeypatch.setattr(guard, "webhook_is_active", lambda: True)
-    assert "webhook" in lab.problems(capsys)
+def test_a_running_autoscaler_is_refused(lab, capsys):
+    lab.services.add("meowcloud-autoscaler.service")
+    assert "Stop meowcloud-autoscaler.service" in lab.problems(capsys)
 
 
 def test_missing_proxmox_key_is_named(lab, capsys):

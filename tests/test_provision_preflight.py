@@ -1,9 +1,11 @@
 import copy
 import json
+from types import SimpleNamespace
 
 import pytest
 
 import provision_preflight as preflight
+from meowcloud import runner
 from meowcloud.config import load_cluster
 from meowcloud.runner import CREDENTIALS
 
@@ -30,7 +32,8 @@ def lab(tmp_path, monkeypatch):
     monkeypatch.setattr(preflight, "load_cluster", lambda: cluster)
     monkeypatch.setattr(preflight, "VAULT_PASSWORD_FILE", vault)
     monkeypatch.setattr(preflight, "STATE_DIRECTORY", state)
-    monkeypatch.setattr(preflight, "webhook_is_active", lambda: False)
+    services = set()
+    monkeypatch.setattr(runner.subprocess, "run", lambda command, check: SimpleNamespace(returncode=0 if command[-1] in services else 3))
     for name in (*CREDENTIALS, "CLOUDFLARE_TUNNEL_TOKEN"):
         monkeypatch.setenv(name, "test")
 
@@ -71,7 +74,7 @@ def lab(tmp_path, monkeypatch):
             (state / name).write_text(json.dumps(document))
 
     lab = Lab()
-    lab.cluster, lab.vault, lab.state = cluster, vault, state
+    lab.cluster, lab.vault, lab.state, lab.services = cluster, vault, state, services
     return lab
 
 
@@ -86,9 +89,9 @@ def test_rerun_accepts_machines_recorded_in_the_state(lab):
     assert lab.run() == ["template_vmid=9100", "template_node=node2"]
 
 
-def test_active_webhook_is_refused(lab, monkeypatch, capsys):
-    monkeypatch.setattr(preflight, "webhook_is_active", lambda: True)
-    assert "webhook" in lab.problems(capsys)
+def test_a_running_autoscaler_is_refused(lab, capsys):
+    lab.services.add("meowcloud-autoscaler.service")
+    assert "Stop meowcloud-autoscaler.service" in lab.problems(capsys)
 
 
 @pytest.mark.parametrize("name", ["guest_key", "pve_key"])
@@ -179,8 +182,8 @@ def test_missing_tunnel_token_stops_before_machines_are_created(lab, monkeypatch
     assert "CLOUDFLARE_TUNNEL_TOKEN is not set" in lab.problems(capsys)
 
 
-def test_every_problem_is_listed_at_once(lab, monkeypatch, capsys):
-    monkeypatch.setattr(preflight, "webhook_is_active", lambda: True)
+def test_every_problem_is_listed_at_once(lab, capsys):
+    lab.services.add("meowcloud-autoscaler.service")
     lab.vault.write_text("")
     output = lab.problems(capsys)
-    assert "webhook" in output and str(lab.vault) in output
+    assert "autoscale" in output and str(lab.vault) in output

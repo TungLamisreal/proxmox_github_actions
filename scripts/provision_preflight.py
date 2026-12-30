@@ -6,14 +6,13 @@ from pathlib import Path
 from meowcloud.config import FIXED_GROUPS, POOLS, elastic_vmids, load_cluster, vmid
 from meowcloud.proxmox import api_get, select_app_template
 from meowcloud.runner import (
-    STATE_DIRECTORY, VAULT_PASSWORD_FILE, missing_credentials, missing_files, stop_on, terraform_machines,
-    webhook_is_active)
+    STATE_DIRECTORY, VAULT_PASSWORD_FILE, missing_credentials, missing_files, running_autoscaler, stop_on,
+    terraform_machines)
 from meowcloud.state import StateError
 
 
 def check_runner(cluster):
-    if webhook_is_active():
-        yield "The autoscale webhook is running. Stop meowcloud-webhook.service first."
+    yield from running_autoscaler()
     guest_key = cluster["ssh"]["guest_key"]
     yield from missing_files(guest_key, f"{guest_key}.pub", cluster["ssh"]["pve_key"], VAULT_PASSWORD_FILE)
     if not os.access(STATE_DIRECTORY, os.W_OK):
