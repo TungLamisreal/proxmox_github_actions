@@ -33,10 +33,10 @@ def test_infrastructure_workflows_never_overlap():
 
 
 def test_a_total_is_requested_so_that_a_repeated_request_adds_nothing():
-    assert list(WORKFLOW[True]["workflow_dispatch"]["inputs"]) == ["backend", "frontend", "check_load"]
+    assert list(WORKFLOW[True]["workflow_dispatch"]["inputs"]) == ["backend", "frontend"]
 
 
-def test_load_and_nodes_are_measured_immediately_before_the_creation():
+def test_nodes_are_measured_immediately_before_the_creation():
     plan, apply = steps("create", "plan_scale_out.py")[0], steps("create", "terraform-apply")[0]
     assert apply == plan + 1
     assert terraform("create")["with"]["policy"] == "scale-out"

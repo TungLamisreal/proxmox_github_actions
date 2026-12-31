@@ -3,13 +3,11 @@ import argparse
 import json
 from pathlib import Path
 
-from meowcloud.capacity import (
-    RequestError, checked_counts, machines_between, requested_count, require_a_number, require_recorded_machines)
+from meowcloud.capacity import RequestError, checked_counts, machines_between, requested_count, require_recorded_machines
 from meowcloud.config import POOLS, load_cluster
 from meowcloud.placement import PlacementError, choose_nodes, measure_nodes
 from meowcloud.proxmox import api_get, select_app_template
 from meowcloud.runner import STATE_DIRECTORY, missing_credentials, stop_on
-from meowcloud.scaling import LoadError, prometheus, scale_out_target
 from meowcloud.state import StateError, read_json, write_json_atomic
 
 
@@ -22,18 +20,11 @@ def place(cluster, machines, guests):
     return template, choose_nodes(nodes, {machine: pool for machine, (pool, _) in machines.items()}, cluster)
 
 
-def plan(cluster, capacity, path, wanted, check_load, query):
-    if check_load:
-        require_a_number(wanted)
+def plan(cluster, capacity, path, wanted):
     counts = checked_counts(capacity, path, cluster)
     targets = {pool: requested_count(pool, wanted[pool], counts[pool], counts[pool], cluster["groups"][pool]["max"]) for pool in POOLS}
     guests = api_get("/cluster/resources?type=vm")
     require_recorded_machines(cluster, counts, guests)
-    if check_load:
-        targets = {
-            pool: min(target, scale_out_target(cluster, pool, counts[pool], query)) if target > counts[pool] else target
-            for pool, target in targets.items()
-        }
     machines = machines_between(cluster, counts, targets)
     limit = cluster["scaling"]["max_new_machines"]
     if len(machines) > limit:
@@ -62,7 +53,6 @@ def main():
     parser = argparse.ArgumentParser(description="Decide which machines to add and on which node, without changing anything")
     for pool in POOLS:
         parser.add_argument(f"--{pool}", default="", help=f"Number of {pool}s wanted, empty to keep the current number")
-    parser.add_argument("--check-load", action="store_true", help="Add only the machines that the current load needs")
     parser.add_argument("--recorded", type=Path, default=STATE_DIRECTORY / "autoscale.tfvars.json")
     parser.add_argument("--output", type=Path, required=True, help="Terraform variable file for the new capacity")
     parser.add_argument("--github-output", type=Path, required=True)
@@ -70,8 +60,8 @@ def main():
     stop_on(missing_credentials())
     cluster = load_cluster()
     try:
-        outputs = plan(cluster, read_json(args.recorded), args.recorded, vars(args), args.check_load, prometheus(cluster))
-    except (StateError, RequestError, LoadError, PlacementError, OSError) as error:
+        outputs = plan(cluster, read_json(args.recorded), args.recorded, vars(args))
+    except (StateError, RequestError, PlacementError, OSError) as error:
         stop_on([f"Nothing was created. {error}"])
     if outputs["vmids"]:
         write_json_atomic(args.output, {**json.loads(outputs["capacity"]), **{name: outputs[name] for name in ("template_vmid", "template_node")}})
