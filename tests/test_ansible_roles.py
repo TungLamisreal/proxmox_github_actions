@@ -112,7 +112,9 @@ def test_docker_waits_longer_than_the_backend_needs_to_finish_its_work():
     container = next(task["community.docker.docker_container"] for task in load(ROLES / "backend/tasks/main.yml")
                      if "community.docker.docker_container" in task)
     assert "graceful-timeout" not in (ANSIBLE.parent / "apps/backend/Dockerfile").read_text(encoding="utf-8")
-    assert container["stop_timeout"] > 30
+    drain = load(ANSIBLE / "playbooks/deploy/drain.yml")[0]["tasks"][1]["ansible.builtin.shell"]
+    limit = re.search(r"docker stop --time (\d+)", drain)
+    assert container["stop_timeout"] > 30 and limit and int(limit.group(1)) > 30
 
 
 @pytest.mark.parametrize("play, pool", [(0, "backend"), (1, "frontend")])

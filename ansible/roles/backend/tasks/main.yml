@@ -20,6 +20,7 @@
     pull: never
     state: started
     restart_policy: always
+    stop_timeout: 40
     hostname: "{{ inventory_hostname }}"
     env: "{{ backend_environment }}"
     published_ports:

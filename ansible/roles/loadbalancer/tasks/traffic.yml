@@ -20,13 +20,7 @@
   delegate_to: "{{ item }}"
 
 - name: Wait until this machine has finished its requests
-  ansible.builtin.command:
-    argv: [ss, -Htn, state, established, dst, "{{ hostvars[inventory_hostname].ansible_host }}"]
-  loop: "{{ groups.loadbalancers }}"
-  delegate_to: "{{ item }}"
-  register: loadbalancer_connections
-  until: loadbalancer_connections.stdout | length == 0
-  retries: 30
-  delay: 1
-  changed_when: false
+  ansible.builtin.import_tasks: connections.yml
+  vars:
+    loadbalancer_connection_filter: [sport, "!=", ":5432"]
   when: loadbalancer_traffic == "stop"
