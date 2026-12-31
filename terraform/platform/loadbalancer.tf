@@ -31,7 +31,7 @@ resource "proxmox_virtual_environment_container" "loadbalancer" {
     type             = "debian"
   }
 
-  cpu { cores = 1 }
+  cpu { cores = 2 }
   memory { dedicated = 512 }
   disk {
     datastore_id = "general_pool"
