@@ -85,7 +85,7 @@
 | | 13 | **Vòng lặp tự scale** thay webhook → lab L5 | Xong (PR 76), lab L5 đạt |
 | Hoàn thiện | Lab | Đổi card mạng cả ba node sang `vmxnet3`, bỏ USB (không có code) | Xong, đã thử tải |
 | | 14 | Keepalived theo dõi HAProxy | Xong (PR 78); thử trên cụm thật ở L6 |
-| | 14b | Giữ sẵn kết nối: Nginx → backend → database, rồi đo lại CPU của LB | Đã đo trên cụm (PR 79); LB 2 CPU, không còn là chỗ nghẽn; còn thử tự scale qua VIP |
+| | 14b | Giữ sẵn kết nối: Nginx → backend → database, rồi đo lại CPU của LB | Đã đo trên cụm (PR 79, 80); tự scale qua VIP lộ lỗi `03` đo lại tải, đã sửa code, chờ chạy lại |
 | | 15 | **Workflow 00** | Chưa làm |
 | | 16 | Siết quyền truy cập Proxmox → lab L6 | Chưa làm |
 | | 17 | Dọn dẹp và tài liệu | Chưa làm |
@@ -660,7 +660,6 @@ VÒNG LẶP trên CT120, mỗi 15 giây, không lưu trạng thái
                                   └→ gọi 04 với số máy đích
 
 03: check → create → configure → verify → summary
-             │  └ đo lại tải ngay trước khi tạo; tải đã giảm thì thoát, không tạo gì
              └────── lỗi sau khi tạo ──→ cleanup (xóa đúng máy vừa tạo) ─┘
 ```
 
@@ -675,7 +674,6 @@ Ví dụ backend, 2 core mỗi máy: đang dùng 4,5 core → 4,5 / 1,2 = 3,75 �
 | Chốt | Quy tắc | Chặn cái gì |
 |---|---|---|
 | Thêm | Tính theo mức **thấp nhất** trong 1 phút gần nhất, và CPU pool trên 66% | Tải vọt lên rồi xuống ngay |
-| Trước khi tạo | `03` tính lại đúng công thức đó ngay trước `terraform apply` | Tải giảm trong lúc workflow khởi động hoặc xếp hàng |
 | Bớt | Tính theo mức **cao nhất** trong 10 phút gần nhất, mỗi lần 1 máy | Tải lên xuống theo nhịp: máy được giữ lại |
 
 **Khi có máy đang tắt:** công thức cho số máy **đang chạy** cần có, rồi cộng thêm số máy tắt. Ví dụ ghi 3 backend, 1 máy tắt, 2 máy còn lại dùng 3,8 core: cần 4 máy chạy, cộng 1 máy tắt là 5. CPU được tính trên các máy đang chạy.
@@ -687,6 +685,8 @@ Ví dụ backend, 2 core mỗi máy: đang dùng 4,5 core → 4,5 / 1,2 = 3,75 �
 | Không máy nào trả lời | Đứng yên, vì nhiều khả năng hệ thống đo bị hỏng |
 
 Máy tắt vẫn chiếm chỗ trong giới hạn 5 máy, và không được dựng lại khi tải thấp. Hai việc đó thuộc "Giao thức Healing".
+
+`03` không đo lại tải trước khi tạo. Bản đầu có đo lại, đã bỏ ngày 2027-01-01, lý do ở mục PR 14b.
 
 Lịch sử tải nằm trong Prometheus (`min_over_time`, `max_over_time`), nên vòng lặp khởi động lại không mất gì.
 
@@ -772,10 +772,10 @@ Nginx trong container frontend cũng giữ danh sách backend, nhưng LB đã g�
 
 Các nhóm luật và danh sách IP của firewall được tạo tay trên Proxmox, không có trong repo. Đưa vào repo ở PR 16 (Proxmox access).
 
-**Input của `03`:** `backend` và `frontend` là số máy đích; `check_load` (vòng lặp đặt `true`, chạy tay mặc định `false`).
+**Input của `03`:** `backend` và `frontend` là số máy đích.
 **Luồng:** `create` ghi capacity đề xuất vào file tạm và chạy luật `scale-out` → `configure` cài máy mới và kiểm tra ngay trên máy đó, đạt thì mới thêm vào LB và Prometheus → `verify` kiểm tra qua LB và VIP, đạt thì mới ghi capacity chính.
 **Bù trừ (`cleanup`):** lưu chẩn đoán không chứa secret → sinh inventory từ capacity cũ → cập nhật LB và Prometheus → apply root `app` bằng capacity cũ với luật `scale-in` và đúng danh sách VMID vừa tạo → kiểm tra pool cũ và VIP. Workflow vẫn đỏ.
-**Test:** lỗi trước apply (không có gì để dọn), giữa apply (fail-closed), sau apply (bù trừ), ghi capacity lỗi (bù trừ), bù trừ lỗi (đỏ, có hướng dẫn); tải giảm trước khi tạo thì không tạo; các mẫu tải và cách chọn node trong hai bảng trên.
+**Test:** lỗi trước apply (không có gì để dọn), giữa apply (fail-closed), sau apply (bù trừ), ghi capacity lỗi (bù trừ), bù trừ lỗi (đỏ, có hướng dẫn); các mẫu tải và cách chọn node trong hai bảng trên.
 
 **Trạng thái:** code xong ngày 2026-12-28, chờ CI và lab L4. Đã đọc thử số liệu thật của cụm bằng code mới: 4 máy thêm được đặt vào node1, node2, node3, node1.
 
@@ -790,7 +790,7 @@ Các nhóm luật và danh sách IP của firewall được tạo tay trên Prox
 
 **Chưa kiểm chứng:** `03` khi có máy tắt trên Proxmox thật (Terraform có thể bật lại máy đó, và nhiều khả năng dừng nếu cả node mất kết nối); Terraform thật với luật `scale-in` trong `cleanup`; phần Prometheus của `checks/pools.yml`; thời gian chạy. Webhook cũ gọi `03` bằng input cũ nên không dùng được nữa; vẫn tắt tới PR 13.
 
-**Lab L4:** thêm 1 backend → thêm 1 backend và 1 frontend trong lúc gửi request → chạy lại cùng số máy (không đổi gì) → `check_load` khi rảnh (không tạo gì) → làm hỏng bước cài để xem `cleanup`. Bớt máy cần `04` mới, nên giữ các máy đã thêm tới PR 12 hoặc dựng lại.
+**Lab L4:** thêm 1 backend → thêm 1 backend và 1 frontend trong lúc gửi request → chạy lại cùng số máy (không đổi gì) → làm hỏng bước cài để xem `cleanup`. Bớt máy cần `04` mới, nên giữ các máy đã thêm tới PR 12 hoặc dựng lại.
 
 **Kết quả lab ngày 2026-12-28 (giờ UTC)**
 
@@ -804,8 +804,6 @@ Các nhóm luật và danh sách IP của firewall được tạo tay trên Prox
 | 03 với `frontend: 4` | 52529281952 | Xanh, 3 phút 12 giây. frontend-04 ở node3. 8.098 request đọc, 0 lỗi. Hai LB đã có bản sửa 503 |
 | 03 với `backend: 5`, cố ý hỏng ở bước cuối của `verify` | 52533195095 | Đỏ đúng ý. `cleanup` xanh, 1 phút 13 giây: rút và xóa đúng backend-05, không sót ổ đĩa hay firewall, máy cũ không đổi. Không đo request trong lần này |
 | 03 với `backend: 5` khi frontend-03 đang tắt | 52536069558 | Xanh, 3 phút 27 giây. Terraform tự bật lại frontend-03. backend-05 ở node2. 11.204 request đọc, 0 lỗi |
-
-Chưa thử: `check_load` khi tải cao (PR 13).
 
 **Giới hạn còn lại:** Terraform khai báo mọi máy phải đang chạy. Máy cũ hỏng hẳn, bật không lên, thì nhiều khả năng apply lỗi giữa chừng và `03` dừng (chưa thử). Để "Giao thức Healing" xử lý: gỡ máy hỏng trước rồi mới thêm máy.
 
@@ -838,7 +836,7 @@ check ──→ drain ──→ delete ──→ clean ──→ summary
 | `clean` | Cập nhật Nginx và Prometheus theo file, kiểm tra cả cụm | Mọi máy còn lại đạt |
 | `restore` | Đưa máy vừa rút trở lại Nginx theo file, hỏi lại VIP | Workflow vẫn đỏ |
 
-**Input:** `backend` và `frontend` là tổng số máy muốn có, để trống là giữ nguyên; `check_load` như `03`. Không xuống dưới `baseline`, bấm tay được bớt nhiều máy một lần.
+**Input:** `backend` và `frontend` là tổng số máy muốn có, để trống là giữ nguyên; `check_load` (vòng lặp đặt `true`, chạy tay mặc định `false`) chỉ bớt số máy mà tải cho phép. Không xuống dưới `baseline`, bấm tay được bớt nhiều máy một lần.
 
 **Bấm tay và tự động khác nhau ở đâu**
 
@@ -991,7 +989,7 @@ sudo systemctl start meowcloud-autoscaler
 journalctl -fu meowcloud-autoscaler
 ```
 
-*4. Đặt token.* Tạo trên GitHub: fine-grained, chỉ repo này, Actions: Read and write. Chạy lệnh dưới, dán token, Enter, rồi Ctrl+D. Token không nằm trong lịch sử lệnh, không gửi qua chat. Vòng lặp tự đọc lại, không cần khởi động lại; mong đợi `Waiting: the machines fit the load. Running machines: backend 3 of 3, frontend 3 of 3`.
+*4. Đặt token.* Tạo trên GitHub: fine-grained, chỉ repo này, Actions: Read and write. Chạy lệnh dưới, dán token, Enter, rồi Ctrl+D. Token không nằm trong lịch sử lệnh, không gửi qua chat. Vòng lặp tự đọc lại, không cần khởi động lại; mong đợi `Waiting: a pool gets more machines after 60 s above 66% CPU. Running machines: backend 3 of 3, frontend 3 of 3`.
 
 ```
 sudo install -m 600 -o github-runner /dev/stdin /etc/meowcloud-autoscaler/github-token
@@ -1294,7 +1292,36 @@ Cùng 8 luồng, LB 2 CPU so với 1 CPU: `/api/version` từ 1.597 lên 1.776 r
 
 **Giới hạn của số đo:** cả ba node và bộ tạo tải chung một CPU vật lý 8 nhân 16 luồng, lúc cao nhất dùng khoảng 78%. Các route cần token chưa được đo, nên truy vấn thật nặng hơn `SELECT 1` có thể làm db-01 đầy sớm hơn. `be-3` luôn tốn CPU hơn hai backend kia, chưa rõ vì sao.
 
-**Chưa làm:** thử vòng lặp tự scale bằng tải thật qua VIP. Giờ đã đủ điều kiện, vì frontend và backend đầy trước LB.
+**Thử vòng lặp tự scale bằng tải thật qua VIP, lần 1: chưa đạt** (31/12/2026, giờ UTC)
+
+Tải là khoảng 2.000 request mỗi giây vào `/api/version`, giữ tốc độ gần như cố định. Vòng lặp gọi `03` đúng luật, nhưng `03` xanh mà không tạo máy nào:
+
+| Gọi lúc | Vòng lặp thấy | `03` đo lại | Kết quả |
+|---|---|---|---|
+| [18:26:03](https://github.com/TungLamisreal/proxmox_github_actions/actions/runs/53016756758) | 71% | 64% | Không tạo |
+| [18:28:23](https://github.com/TungLamisreal/proxmox_github_actions/actions/runs/53017082571) | 67% | 66%, đã làm tròn | Không tạo |
+| [18:30:47](https://github.com/TungLamisreal/proxmox_github_actions/actions/runs/53017423063) | 70% | 65% | Không tạo, lúc này bài thử đang được dừng |
+
+897.628 request tải đều trả `200`, không request nào quá 1 giây.
+
+*Nguyên nhân:* vòng lặp và `03` cùng dùng mốc 66%. Tải chỉ cần giảm vài phần trăm giữa hai lần đo là `03` bỏ qua, rồi vòng lặp đợi đủ 1 phút và gọi lại từ đầu. Hai lần đầu CPU giảm đúng lúc `03` chạy; nhiều khả năng vì `03` chạy trên CT120, cũng là máy tạo tải, nhưng chưa thử riêng. L5 không lộ lỗi này vì tải tạo ngay trong backend, giữ khoảng 75%.
+
+*Đã chốt ngày 2027-01-01:* bỏ hẳn bước đo lại ở `03`.
+
+| | Đo lại ở `03` | Không đo lại |
+|---|---|---|
+| Tải vọt lên rồi xuống ngay | Chặn | Vòng lặp đã chặn: lấy mức thấp nhất trong 1 phút |
+| `03` xếp hàng lâu, tải giảm mất | Chặn | Hiếm: vòng lặp chỉ gọi khi không có workflow nào chưa xong |
+| Tải dao động quanh 66% | Không bao giờ thêm máy | Thêm máy |
+| Nếu quyết định sai | Khách chịu chậm | Dư một máy, `04` gỡ sau khoảng 10 phút |
+
+Phương án không chọn: `03` đo lại bằng mốc 60%. Sửa được lỗi nhưng giữ thêm một mốc và một lần hỏi Prometheus mà gần như không có tác dụng.
+
+`04` vẫn đo tải trước khi rút máy, vì bớt nhầm là làm chậm khách thật. Số máy tối đa, chỗ trống trên node, database và LB vẫn được `03` kiểm tra như cũ. Dòng log lúc đứng yên cũng đổi: câu cũ nói máy đủ tải kể cả khi CPU đã quá 66% mà chưa đủ 1 phút.
+
+*Thứ tự triển khai:* vòng lặp đang cài trên CT120 còn gửi `check_load` cho `03`, GitHub sẽ từ chối input lạ. Merge xong phải chạy lại `deploy/autoscaler.yml` trước khi bật vòng lặp.
+
+**Chưa kiểm chứng:** thêm rồi bớt máy dưới tải thật qua VIP với bản sửa này.
 
 ### PR 15: Workflow 00
 
