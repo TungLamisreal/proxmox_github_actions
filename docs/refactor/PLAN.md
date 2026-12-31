@@ -85,7 +85,7 @@
 | | 13 | **Vòng lặp tự scale** thay webhook → lab L5 | Xong (PR 76), lab L5 đạt |
 | Hoàn thiện | Lab | Đổi card mạng cả ba node sang `vmxnet3`, bỏ USB (không có code) | Xong, đã thử tải |
 | | 14 | Keepalived theo dõi HAProxy | Xong (PR 78); thử trên cụm thật ở L6 |
-| | 14b | Giữ sẵn kết nối: Nginx → backend → database, rồi đo lại CPU của LB | Đã đo trên cụm (PR 79); còn quyết định LB 1 hay 2 CPU |
+| | 14b | Giữ sẵn kết nối: Nginx → backend → database, rồi đo lại CPU của LB | Đã đo trên cụm (PR 79); LB 2 CPU, không còn là chỗ nghẽn; còn thử tự scale qua VIP |
 | | 15 | **Workflow 00** | Chưa làm |
 | | 16 | Siết quyền truy cập Proxmox → lab L6 | Chưa làm |
 | | 17 | Dọn dẹp và tài liệu | Chưa làm |
@@ -1274,7 +1274,27 @@ Hai worker trên backend-01 dùng 55 và 55 giây CPU trong cả bài đo, tức
 
 Ngưỡng thêm backend là 66%. Với request không hỏi database, backend chạm ngưỡng khi LB khoảng 86%, nên vòng lặp tự scale đã có thể kích hoạt. Với request có hỏi database, LB đầy trước.
 
-**Chưa làm:** bước 4 (LB từ 1 lên 2 CPU rồi đo lại) và thử tải đến khi có máy đầy.
+**Bước 4: LB từ 1 lên 2 CPU, ngày 31/12/2026**
+
+Terraform đổi `cores` mà không khởi động lại LXC (đã đọc code của provider 0.119.0). Nhưng Nginx và HAProxy chỉ đếm CPU lúc khởi động, nên phải restart một lần. Đã làm trên cụm từng máy một: `lb-backup` trước, rồi `lb-master` nhường VIP, restart và nhận lại. Lệnh dùng là `pct set <vmid> --cores 2`, kết quả khớp với Terraform.
+
+Trong lúc đổi, 687 request qua VIP đều trả `200`. Có 5 request hỏi database chờ khoảng 3,4 giây: kết nối cũ trong pool chết khi VIP đổi máy, và app chờ hết `tcp_user_timeout` 3 giây mới mở lại. Vì sao kết nối cũ không bị từ chối ngay thì chưa tìm hiểu.
+
+**Tìm chỗ nghẽn:** ba đường, mỗi đường 8 rồi 24 luồng, khoảng 50 giây một lượt, 603.321 request, 0 lỗi. Bảng là mức 24 luồng.
+
+| Đường | Request/giây | LB (2 CPU) | Máy đầy trước | Autoscale giúp được không |
+|---|---|---|---|---|
+| `/` | 3.298 | 61% | **frontend**, 87, 87, 90% của 1 CPU | Có |
+| `/api/version` | 2.595 | 44% | **backend**, 75, 77, 90% của 2 CPU | Có |
+| `/api/db-health` | 865 | 58% | **db-01**, 89% của 2 CPU | Không: chỉ có một primary nhận truy vấn |
+
+LB không còn là chỗ nghẽn đầu tiên ở đường nào. Ở `/` và `/api/db-health` nó dùng hơn 1 CPU (1,21 và 1,15), nên để 1 CPU thì không chịu nổi mức tải này.
+
+Cùng 8 luồng, LB 2 CPU so với 1 CPU: `/api/version` từ 1.597 lên 1.776 request/giây, `/api/db-health` từ 471 lên 622.
+
+**Giới hạn của số đo:** cả ba node và bộ tạo tải chung một CPU vật lý 8 nhân 16 luồng, lúc cao nhất dùng khoảng 78%. Các route cần token chưa được đo, nên truy vấn thật nặng hơn `SELECT 1` có thể làm db-01 đầy sớm hơn. `be-3` luôn tốn CPU hơn hai backend kia, chưa rõ vì sao.
+
+**Chưa làm:** thử vòng lặp tự scale bằng tải thật qua VIP. Giờ đã đủ điều kiện, vì frontend và backend đầy trước LB.
 
 ### PR 15: Workflow 00
 
