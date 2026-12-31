@@ -163,10 +163,10 @@ def unfinished(workflow, status="in_progress", event="workflow_dispatch"):
     return {"path": f".github/workflows/{workflow}", "status": status, "event": event}
 
 
-def test_a_busy_pool_calls_workflow_03_with_a_load_check(lab):
+def test_a_busy_pool_calls_workflow_03_without_a_second_load_check(lab):
     lab.cores["backend"] = 4.5
     lab.start()
-    assert lab.dispatched == [(SCALE_OUT, {"ref": "rebuild", "inputs": {"backend": "4", "frontend": "3", "check_load": "true"}})]
+    assert lab.dispatched == [(SCALE_OUT, {"ref": "rebuild", "inputs": {"backend": "4", "frontend": "3"}})]
 
 
 def test_a_quiet_pool_calls_workflow_04_with_a_load_check(lab):
@@ -204,10 +204,14 @@ def test_the_loop_waits_for_exactly_the_workflows_that_share_the_infrastructure_
     assert sharing == {path.name for path in WORKFLOWS.glob("*.yml") if autoscaler.changes_the_cluster(unfinished(path.name))}
 
 
-@pytest.mark.parametrize("workflow", [SCALE_OUT, SCALE_IN])
-def test_the_called_workflows_accept_these_inputs(workflow):
+@pytest.mark.parametrize("workflow, backends, cores", [(SCALE_OUT, 3, 4.5), (SCALE_IN, 5, 2.0)])
+def test_the_called_workflows_accept_exactly_the_inputs_that_the_loop_sends(lab, workflow, backends, cores):
+    lab.record(backend=backends)
+    lab.cores["backend"] = cores
+    lab.start()
+    (called, body), = lab.dispatched
     trigger = yaml.safe_load((WORKFLOWS / workflow).read_text(encoding="utf-8"))[True]["workflow_dispatch"]
-    assert set(trigger["inputs"]) == {*POOLS, "check_load"}
+    assert (called, set(body["inputs"])) == (workflow, set(trigger["inputs"]))
 
 
 @pytest.mark.parametrize("finished, called", [
@@ -284,6 +288,14 @@ def test_an_unchanged_decision_is_logged_once(lab, capsys):
     lines = capsys.readouterr().out.splitlines()
     assert len(lines) == 2
     assert "backend 3 of 3" in lines[0] and "06-db-streaming-replication.yml" in lines[1]
+
+
+def test_the_waiting_message_states_the_rule_instead_of_calling_the_load_fine(lab, capsys):
+    lab.start()
+    scaling = CLUSTER["scaling"]
+    output = capsys.readouterr().out
+    assert f"{scaling['scale_out_seconds']} s above {scaling['scale_out_cpu_percent']}% CPU" in output
+    assert "fit the load" not in output
 
 
 def test_every_call_is_logged_even_when_it_repeats(lab, capsys):

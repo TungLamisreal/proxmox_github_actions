@@ -11,10 +11,6 @@ on:
         description: "Number of frontends wanted, empty to keep the current number"
         default: ""
         type: string
-      check_load:
-        description: "Add only the machines that the current load needs"
-        default: false
-        type: boolean
 
 concurrency:
   group: meowcloud-iac-state
@@ -58,9 +54,8 @@ jobs:
         env:
           BACKEND: ${{ inputs.backend }}
           FRONTEND: ${{ inputs.frontend }}
-          CHECK_LOAD: ${{ inputs.check_load && '--check-load' || '' }}
         run: >-
-          python3 scripts/plan_scale_out.py --backend "$BACKEND" --frontend "$FRONTEND" ${CHECK_LOAD:+"$CHECK_LOAD"}
+          python3 scripts/plan_scale_out.py --backend "$BACKEND" --frontend "$FRONTEND"
           --recorded "$CAPACITY" --output "$RUNNER_TEMP/capacity.json" --github-output "$GITHUB_OUTPUT"
       - id: apply
         if: steps.plan.outputs.vmids != ''

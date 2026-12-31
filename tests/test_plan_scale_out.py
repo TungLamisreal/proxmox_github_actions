@@ -5,7 +5,6 @@ import pytest
 import plan_scale_out
 from meowcloud.config import POOLS, baseline_capacity, load_cluster, vmid
 from meowcloud.runner import CREDENTIALS
-from meowcloud.scaling import LoadError
 
 CLUSTER = load_cluster()
 TEMPLATE = {"vmid": 9101, "node": "node2"}
@@ -15,7 +14,7 @@ def machines(capacity):
     return {vmid(CLUSTER, pool, index) for pool in POOLS for index in range(capacity.get(f"{pool}_count", 0))}
 
 
-def run(monkeypatch, tmp_path, *arguments, capacity=None, needed=None, extra=(), gone=()):
+def run(monkeypatch, tmp_path, *arguments, capacity=None, extra=(), gone=()):
     recorded, output, github_output = (tmp_path / name for name in ("recorded.json", "proposed.json", "github"))
     capacity = capacity or baseline_capacity(CLUSTER)
     recorded.write_text(json.dumps(capacity))
@@ -28,12 +27,6 @@ def run(monkeypatch, tmp_path, *arguments, capacity=None, needed=None, extra=(),
     monkeypatch.setattr(plan_scale_out, "select_app_template", lambda *_: TEMPLATE)
     monkeypatch.setattr(plan_scale_out, "measure_nodes", lambda *_: {
         name: {"free_mb": 4000 - index, "cpu_percent": 5, "added_machines": 0} for index, name in enumerate(CLUSTER["nodes"])})
-
-    def target(cluster, pool, count, query):
-        if needed is None:
-            raise LoadError("Prometheus is down")
-        return needed[pool]
-    monkeypatch.setattr(plan_scale_out, "scale_out_target", target)
     monkeypatch.setattr("sys.argv", ["plan_scale_out.py", "--recorded", str(recorded), "--output", str(output),
                                      "--github-output", str(github_output), *arguments])
     try:
@@ -69,19 +62,18 @@ def test_unsafe_requests_create_nothing(monkeypatch, tmp_path, arguments):
     assert run(monkeypatch, tmp_path, *arguments) == (1, {}, None)
 
 
-@pytest.mark.parametrize("needed, vmids", [(5, "154,155"), (4, "154"), (3, "")])
-def test_load_that_dropped_reduces_the_request(monkeypatch, tmp_path, needed, vmids):
-    code, outputs, proposed = run(monkeypatch, tmp_path, "--backend", "5", "--check-load", needed={"backend": needed})
-    assert (code, outputs["vmids"], proposed is None) == (0, vmids, not vmids)
+def test_the_request_is_not_measured_against_the_load_again(monkeypatch, tmp_path):
+    def refuse(*_, **__):
+        raise AssertionError("the load was measured again")
+    monkeypatch.setattr("urllib.request.urlopen", refuse)
+    code, outputs, _ = run(monkeypatch, tmp_path, "--backend", "4", "--frontend", "3")
+    assert (code, outputs["vmids"]) == (0, "154")
 
 
-def test_unknown_load_creates_nothing(monkeypatch, tmp_path):
-    assert run(monkeypatch, tmp_path, "--backend", "4", "--check-load") == (1, {}, None)
-
-
-def test_a_load_check_without_a_number_is_an_error(monkeypatch, tmp_path, capsys):
-    assert run(monkeypatch, tmp_path, "--check-load", needed={"backend": 5, "frontend": 5}) == (1, {}, None)
-    assert "check_load needs a number" in capsys.readouterr().out
+def test_a_repeated_request_adds_nothing(monkeypatch, tmp_path):
+    capacity = {**baseline_capacity(CLUSTER), "backend_count": 4, "backend_node_map": {"154": "node1"}}
+    code, outputs, proposed = run(monkeypatch, tmp_path, "--backend", "4", "--frontend", "3", capacity=capacity)
+    assert (code, outputs, proposed) == (0, {"vmids": ""}, None)
 
 
 @pytest.mark.parametrize("arguments", [("--backend", "4"), ("--frontend", "4"), ()])

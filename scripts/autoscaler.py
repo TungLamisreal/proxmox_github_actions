@@ -106,7 +106,9 @@ def decide(cluster, pools, locked):
     elif surplus:
         workflow, change = SCALE_IN, {surplus[0]: -1}
     else:
-        return Decision(f"Waiting: the machines fit the load. Running machines: {machines}")
+        scaling = cluster["scaling"]
+        return Decision(f"Waiting: a pool gets more machines after {scaling['scale_out_seconds']} s above "
+                        f"{scaling['scale_out_cpu_percent']}% CPU. Running machines: {machines}")
     if locked[workflow]:
         return Decision(f"Waiting: {workflow} is locked because its last two runs were not green. "
                         "Run it by hand until one run is green")
@@ -126,7 +128,9 @@ def next_step(cluster, path, query, call):
 
 
 def start_workflow(call, decision, ref):
-    inputs = {**{pool: str(total) for pool, total in decision.wanted.items()}, "check_load": "true"}
+    inputs = {pool: str(total) for pool, total in decision.wanted.items()}
+    if decision.workflow == SCALE_IN:
+        inputs["check_load"] = "true"
     try:
         call(f"workflows/{decision.workflow}/dispatches", {"ref": ref, "inputs": inputs})
     except GitHubError as error:
