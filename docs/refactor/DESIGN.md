@@ -231,11 +231,11 @@ Sau 01, `/` là trang mặc định của Nginx. Giao diện MeowCloud chỉ có
 | 03 configure, verify | LXC mới, upstream LB, target Prometheus | Cài đặt lỗi, máy không khỏe | Healthcheck 3 lớp | Bù trừ: lưu chẩn đoán, gỡ khỏi LB và Prometheus, xóa đúng VMID vừa tạo, kiểm tra pool cũ | Tự động |
 | 03 cleanup | Như trên | Plan xóa sai máy | Gate so danh sách VMID chính xác | Fail-closed | Thủ công |
 | 04 check | Không | Số máy không hợp lệ, file lệch với Proxmox, máy ở lại hỏng, thiếu số liệu tải | `plan_scale_in.py`, healthcheck từng máy | Fail-closed, chưa đổi gì | Thủ công |
-| 04 drain | Upstream LB | LB lỗi, request không xong, VIP không trả lời | `nginx -t`, đếm kết nối, hỏi VIP | Rollback Nginx theo capacity đã ghi (`restore`) | Tự động |
-| 04 delete, chưa xóa | Không | Plan đổi khác danh sách | Gate so danh sách VMID chính xác, `attempted=false` | Rollback Nginx (`restore`) | Tự động |
+| 04 drain | Upstream LB, tắt app trên máy sắp xóa | LB lỗi, request hoặc giao dịch không xong, VIP không trả lời | `nginx -t`, đếm kết nối, hỏi VIP | Bật lại app, rollback Nginx theo capacity đã ghi (`restore`) | Tự động |
+| 04 delete, chưa xóa | Không | Plan đổi khác danh sách | Gate so danh sách VMID chính xác, `attempted=false` | Bật lại app, rollback Nginx (`restore`) | Tự động |
 | 04 delete, đã bắt đầu | LXC, file capacity | Xóa dở dang | `attempted` và không `applied` | Retry một lần với các máy còn sót; vẫn lỗi thì fail-closed, giữ state và capacity cũ | Tự động, rồi thủ công: bấm lại 04 cùng số |
 | 04 clean | Nginx, target Prometheus | Playbook lỗi, máy ở lại hỏng | Kiểm tra cả cụm và VIP | Fail-closed, không tạo lại máy | Thủ công: bấm lại 04 cùng số |
-| 04 restore | Upstream LB | LB vẫn lỗi | Kiểm tra LB và VIP | Fail-closed | Thủ công |
+| 04 restore | App vừa tắt, upstream LB | App không lên, LB vẫn lỗi | Healthcheck app, kiểm tra LB và VIP | Fail-closed | Thủ công |
 | Vòng lặp autoscale, đo và quyết định | Không | Prometheus, GitHub, token hoặc file số máy lỗi; không máy nào trả số liệu | Lỗi khi đọc từng nguồn | Fail-closed: đứng yên, ghi lý do vào log; 15 giây sau hỏi lại | Tự động |
 | Vòng lặp autoscale, gọi workflow | Tạo một run `03` hoặc `04` | GitHub từ chối hoặc không trả lời | Mã HTTP | Nghỉ 60 giây rồi đo lại từ đầu, không gửi lại mù quáng: run có thể đã được tạo | Tự động |
 | Vòng lặp autoscale, workflow hỏng lặp lại | Không | 2 lần xong gần nhất của `03` (hoặc `04`) không xanh | Hỏi lịch sử run | Fail-closed: khóa đúng workflow đó | Thủ công: một lần chạy tay xanh |
