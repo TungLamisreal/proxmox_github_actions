@@ -105,7 +105,7 @@ def test_a_machine_is_removed_only_after_its_application_stopped_and_every_conne
 
 def test_a_machine_that_is_already_gone_does_not_block_the_removal():
     stop = load(ANSIBLE / "playbooks/deploy/drain.yml")[0]["tasks"][1]
-    assert (stop["ignore_unreachable"], stop["failed_when"]) == (True, False)
+    assert stop["ignore_unreachable"] is True and stop["ignore_errors"] is True
 
 
 def test_docker_waits_longer_than_the_backend_needs_to_finish_its_work():

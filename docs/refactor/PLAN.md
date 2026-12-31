@@ -1362,7 +1362,7 @@ hỏi app qua VIP ─→ delete
 | Chỉ bỏ qua cổng 5432, không tắt app | Khách bỏ đi giữa chừng thì request biến mất nhưng câu ghi vẫn có thể đang chạy |
 
 - Docker mặc định chỉ đợi 10 giây rồi giết app, ngắn hơn 30 giây của gunicorn. Vì vậy role backend đặt `stop_timeout: 40`, `05` thay container cũng được hưởng. `drain.yml` ghi thẳng 40 giây trong lệnh, vì container tạo từ trước chưa có mức này.
-- Máy đã bị xóa từ lần chạy dở trước thì bỏ qua bước tắt app, để bấm lại `04` vẫn làm tiếp được.
+- Máy đã bị xóa từ lần chạy dở trước thì bỏ qua bước tắt app, để bấm lại `04` vẫn làm tiếp được. Task này cần cả `ignore_errors`: playbook có `any_errors_fatal`, và Ansible 2.21.5 vẫn dừng nếu chỉ có `ignore_unreachable`. CI đã bắt được chỗ này.
 - `restore` phải bật app trước khi LB gửi request, vì app có thể đã bị tắt.
 - Giới hạn: giao dịch chạy quá 30 giây sau lệnh tắt sẽ bị cắt, PostgreSQL hủy phần chưa commit.
 
