@@ -9,7 +9,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 repository="$(cd "$here/../.." && pwd)"
 work="$(mktemp -d)"
 network=meow-release-test
-database=192.168.150.200 token=ci-token password=ci-password keepalived_password=ci-first
+database=192.168.150.200 database_address=192.168.150.200 token=ci-token password=ci-password keepalived_password=ci-first
 backends=(192.168.150.101 192.168.150.102)
 frontends=(192.168.150.171 192.168.150.172)
 loadbalancers=(192.168.150.61 192.168.150.62)
@@ -94,7 +94,7 @@ require_no_failed_request() {
 }
 
 connect_database() {
-  jq -n --arg host "$database" --arg password "$password" --arg token "$token" \
+  jq -n --arg host "$database_address" --arg password "$password" --arg token "$token" \
     '{initialized: true, db_host: $host, db_port: 5432, db_name: "app", db_user: "postgres", db_password: $password, demo_token: $token}' > "$state/meowcrud.json"
 }
 

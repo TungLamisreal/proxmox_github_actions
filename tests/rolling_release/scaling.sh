@@ -6,7 +6,14 @@ balanced() { docker exec "$1" grep -cE "server ($(IFS='|'; echo "${added[*]}")):
 check_without_database() { python3 "$repository/scripts/check_release.py" --without-database; }
 answers() { for _ in {1..30}; do curl --silent --output /dev/null --write-out '%{http_code}\n' "http://192.168.150.100$1"; done | sort | uniq -c | xargs; }
 
+api() { curl --silent --show-error --header "X-Demo-Token: $token" --header 'Content-Type: application/json' "$@"; }
+database_connections() { docker exec "${loadbalancers[0]}" ss -Htn state established dst "$1" sport = :5432 | wc -l; }
+running_containers() { for machine in "${added[@]}"; do docker exec "$machine" docker ps --quiet; done | wc -l; }
+
 start_cluster v1
+docker exec "${loadbalancers[0]}" systemd-run --quiet --unit database-proxy --socket-property=ListenStream=5432 \
+  /lib/systemd/systemd-socket-proxyd "$database:5432"
+database_address="${loadbalancers[0]}"
 deploy_first_release
 
 for machine in "${added[@]}"; do start_machine application "$machine"; done
@@ -22,9 +29,24 @@ play checks/release
 play checks/pools --limit loadbalancers
 ok "the new machines receive requests only after their own check"
 
+row="$(api --data '{"name": "before the removal"}' http://192.168.150.100/api/categories | jq -er .id)"
+docker exec "$database" psql -U postgres -d app -qc "BEGIN; SELECT id FROM categories WHERE id = $row FOR UPDATE; SELECT pg_sleep(30); COMMIT" >/dev/null &
+sleep 1
+if api --max-time 2 --request PUT --data '{"name": "saved during the removal"}' "http://${added[0]}:5000/categories/$row"; then
+  echo "::error::The slow request was not slow" && exit 1
+fi
+echo "The load balancer holds $(database_connections "${added[0]}") database connections of the machine"
+(($(database_connections "${added[0]}") > 0))
 play deploy/drain -e drained_machines=backend-03,frontend-03
 for loadbalancer in "${loadbalancers[@]}"; do test "$(stopped "$loadbalancer")" = 2; done
+test "$(running_containers)" = 0
+test "$(database_connections "${added[0]}")" = 0
+test "$(docker exec "$database" psql -U postgres -d app -Atc "SELECT name FROM categories WHERE id = $row")" = "saved during the removal"
 check_without_database
+ok "a removal ignores idle database connections and waits for a write whose client is gone"
+
+play deploy/app --limit backend-03,frontend-03
+test "$(running_containers)" = 2
 play deploy/app --limit loadbalancers
 for loadbalancer in "${loadbalancers[@]}"; do test "$(stopped "$loadbalancer")" = 0; test "$(balanced "$loadbalancer")" = 2; done
 play checks/release

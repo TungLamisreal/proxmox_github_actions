@@ -144,8 +144,11 @@ def test_requests_finish_before_the_public_address_is_checked():
     assert JOBS["delete"]["needs"] == ["check", "drain"]
 
 
-def test_restore_first_makes_sure_that_no_machine_is_gone():
-    assert steps("restore", "check_machines.py")[0] < steps("restore", "render_inventory.py")[0] < steps("restore", "app.yml --limit loadbalancers")[0]
+def test_restore_starts_the_applications_before_they_receive_requests():
+    order = [steps("restore", text)[0] for text in (
+        "check_machines.py", "render_inventory.py", 'app.yml --limit "$HOSTS"', "app.yml --limit loadbalancers")]
+    assert order == sorted(order)
+    assert JOBS["restore"]["env"]["HOSTS"] == "${{ needs.check.outputs.hosts }}"
 
 
 def test_the_load_balancers_and_prometheus_follow_the_recorded_machines():
