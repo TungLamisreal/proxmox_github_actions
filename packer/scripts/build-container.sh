@@ -13,6 +13,10 @@ remove_unfinished() {
 }
 trap remove_unfinished EXIT
 
+keep_container() {
+  unfinished=""
+}
+
 start_container() {
   local vmid=$1 archive=$2 firewall=$3
   if pct config "$vmid" >/dev/null 2>&1; then

@@ -21,7 +21,7 @@ variable "proxmox_api_token_secret" {
 }
 
 locals {
-  cluster   = jsondecode(file("${path.root}/../config/cluster.json"))
+  cluster   = jsondecode(file("../config/cluster.json"))
   templates = local.cluster.templates
   workspace = "/tmp/meowcloud-database-template"
 }

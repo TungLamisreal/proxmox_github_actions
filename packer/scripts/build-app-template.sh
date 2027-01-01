@@ -16,4 +16,4 @@ pct exec "$APP_TEMPLATE" -- sh -c 'rm -rf /tmp/scripts && rm -f /etc/ssh/ssh_hos
 pct stop "$APP_TEMPLATE"
 pct set "$APP_TEMPLATE" --description "$APP_MARKER"
 pct template "$APP_TEMPLATE"
-unfinished=""
+keep_container
