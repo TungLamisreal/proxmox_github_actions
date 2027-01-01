@@ -70,6 +70,11 @@ def _validate(cluster):
     vmids = {}
     addresses = {network[name]: name for name in ("gateway", "pve_api", "runner", "vip")}
 
+    if set(network["node_addresses"]) != set(cluster["nodes"]):
+        raise ConfigError("node_addresses must list exactly the nodes of the cluster")
+    for node, node_address in network["node_addresses"].items():
+        _claim(addresses, node_address, node, "address")
+
     for group in FIXED_GROUPS + POOLS:
         values = cluster["groups"][group]
         size = values["max"] if group in POOLS else values["count"]

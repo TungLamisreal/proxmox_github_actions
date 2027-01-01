@@ -22,7 +22,7 @@ def run_on_host(*arguments):
         result = subprocess.run(
             ["ssh", "-T", "-i", cluster["ssh"]["pve_key"], "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes",
              "-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=accept-new",
-             f"root@{cluster['network']['pve_api']}", command],
+             f"root@{cluster['network']['node_addresses'][cluster['nodes'][0]]}", command],
             capture_output=True, text=True, timeout=90, check=False,
         )
     except subprocess.TimeoutExpired:

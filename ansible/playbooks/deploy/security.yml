@@ -277,16 +277,18 @@
 - name: Register optional PVE logging targets
   hosts: localhost
   gather_facts: false
+  vars:
+    security_cluster: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../../../config/cluster.json') | from_json }}"
   tasks:
-    - name: Opt in to existing 3 PVE management IPs
+    - name: Add every Proxmox node on its own address
       ansible.builtin.add_host:
-        name: "pve-security-{{ item }}"
+        name: "pve-security-{{ item.key }}"
         groups: meow_pve_security_forwarders
-        ansible_host: "192.168.150.{{ item + 9 }}"
+        ansible_host: "{{ item.value }}"
         ansible_user: root
-        ansible_ssh_private_key_file: "{{ (lookup('ansible.builtin.file', playbook_dir ~ '/../../../config/cluster.json') | from_json).ssh.pve_key }}"
+        ansible_ssh_private_key_file: "{{ security_cluster.ssh.pve_key }}"
         ansible_python_interpreter: /usr/bin/python3
-      loop: [1, 2, 3]
+      loop: "{{ security_cluster.network.node_addresses | dict2items }}"
       when: security_install_pve_forwarders | default(false) | bool
 - name: Optionally forward the PVE firewall logfile (never change PVE policies)
   hosts: meow_pve_security_forwarders
