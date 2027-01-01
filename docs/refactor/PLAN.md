@@ -85,7 +85,7 @@
 | | 13 | **Vòng lặp tự scale** thay webhook → lab L5 | Xong (PR 76), lab L5 đạt |
 | Hoàn thiện | Lab | Đổi card mạng cả ba node sang `vmxnet3`, bỏ USB (không có code) | Xong, đã thử tải |
 | | 14 | Keepalived theo dõi HAProxy | Xong (PR 78); thử trên cụm thật ở L6 |
-| | 14b | Giữ sẵn kết nối: Nginx → backend → database, rồi đo lại CPU của LB | Đã đo trên cụm (PR 79, 80). Thêm máy dưới tải thật đã đạt (PR 81); bớt máy lộ lỗi `04` đợi nhầm kết nối database, đã sửa code (PR 82), chờ chạy lại |
+| | 14b | Giữ sẵn kết nối: Nginx → backend → database, rồi đo lại CPU của LB | Đã đo trên cụm (PR 79, 80). Thêm máy dưới tải thật đã đạt (PR 81); bớt máy lộ lỗi `04` đợi nhầm kết nối database, đã sửa (PR 82) và chạy tay `04` xanh trên cụm. Còn vòng lặp tự gọi `04` với bản sửa |
 | | 15 | **Workflow 00** | Chưa làm |
 | | 16 | Siết quyền truy cập Proxmox → lab L6 | Chưa làm |
 | | 17 | Dọn dẹp và tài liệu | Chưa làm |
@@ -1118,7 +1118,7 @@ Chạy lại 01, 03, 04 không làm mất phần kiểm tra, và 06 không cần
 
 Kịch bản này không có database thật phía sau, nên chưa đo thời gian app ghi lại được.
 
-**Kiểm tra trước khi tin L6:** luật `sg_lb` nằm trong Proxmox, không có trong repo, nên chưa biết hai LB có nghe được nhau không. Khi cụm bật, xem `ip -4 address show eth0` trên cả hai LB: VIP chỉ được nằm trên một máy. Nếu cả hai cùng có thì phải sửa firewall trước.
+**Kiểm tra trước khi tin L6:** luật `sg_lb` nằm trong Proxmox, không có trong repo, nên chưa biết hai LB có nghe được nhau không. Khi cụm bật, xem `ip -4 address show eth0` trên cả hai LB: VIP chỉ được nằm trên một máy. Nếu cả hai cùng có thì phải sửa firewall trước. Ngày 2027-01-01, lúc hai LB đều khỏe, VIP chỉ nằm trên lb-master; L6 vẫn phải xem lại sau khi dựng lại cụm.
 
 **Hoàn tác:** revert PR rồi chạy lại `app.yml` cho LB.
 
@@ -1368,7 +1368,20 @@ hỏi app qua VIP ─→ delete
 
 *Test:* `scaling.sh` cho database đi qua một LB như cụm thật. Một phiên khác khóa một dòng 30 giây, khách sửa dòng đó rồi bỏ đi sau 2 giây; rút máy xong thì dữ liệu phải có trong database. Sau đó bật lại app và cho nhận request. Commit đầu của nhánh chỉ có test, để CI cho thấy lỗi trước khi sửa.
 
-**Chưa kiểm chứng trên cụm thật:** `04` và `05` với bản sửa này. be-4 vẫn đang chạy; chạy tay `04` với `backend: 3`, `frontend: 3` để gỡ, một lần xanh cũng mở khóa `04` cho vòng lặp.
+*Chạy trên cụm thật ngày 2027-01-01:* chạy tay [`04`](https://github.com/TungLamisreal/proxmox_github_actions/actions/runs/53130519386) với `backend: 3`, `frontend: 3`, trong lúc laptop gửi 10 request mỗi giây qua VIP. Phải có tải thì be-4 mới giữ kết nối database: cụm vừa bật là 0, lúc bắt đầu `04` là 2.
+
+| Việc | Kết quả |
+|---|---|
+| Cả lần chạy | Xanh, 2 phút 44 giây |
+| Đợi request xong | Khoảng 1 giây, trần 30 giây |
+| App tắt êm | Khoảng 2 giây, trần 40 giây |
+| Terraform | Xóa 4 tài nguyên: container be-4 và ba mục firewall của nó |
+| Request từ laptop, 7 phút | 4.201, 0 lỗi, trung vị 4 ms, p95 26 ms, chậm nhất 0,10 giây |
+| Sau đó | 3 backend, 3 frontend, be-4 không còn trong Nginx của hai LB, Ceph `HEALTH_OK`, db-02 trễ 0 MB |
+
+Tải nhẹ được gửi từ laptop thay vì CT120, để không đội CPU của node1. Ba node vẫn chung CPU vật lý với laptop, nên cách này không dùng để đo mức tải tối đa.
+
+**Chưa kiểm chứng trên cụm thật:** `05` với bản sửa này; vòng lặp tự gọi `04` có `check_load`; câu ghi còn kẹt trong database lúc rút máy (mới thử trong CI).
 
 ### PR 15: Workflow 00
 
