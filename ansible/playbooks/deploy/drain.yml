@@ -13,3 +13,19 @@
           become: true
       vars:
         loadbalancer_traffic: stop
+
+    - name: Let the application finish its work and stop
+      ansible.builtin.shell: docker ps --quiet | xargs --no-run-if-empty docker stop --time 40
+      become: true
+      ignore_unreachable: true
+      ignore_errors: true
+      changed_when: true
+
+    - name: Require every connection to be closed
+      ansible.builtin.include_role:
+        name: loadbalancer
+        tasks_from: connections
+        apply:
+          become: true
+      vars:
+        loadbalancer_connection_filter: []

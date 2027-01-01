@@ -81,9 +81,40 @@ def test_stopping_one_machine_leaves_the_others_untouched():
     assert change_traffic(one, "192.168.150.101", "start") == original
 
 
-def test_requests_are_counted_on_the_load_balancers():
-    wait = next(task for task in load(ROLES / "loadbalancer/tasks/traffic.yml") if "until" in task)
+def test_connections_are_counted_on_the_load_balancers():
+    wait, = load(ROLES / "loadbalancer/tasks/connections.yml")
     assert wait["loop"] == "{{ groups.loadbalancers }}" and wait["delegate_to"] == "{{ item }}"
+    assert wait["until"] == "loadbalancer_connections.stdout | length == 0"
+
+
+def test_idle_database_connections_do_not_count_as_unfinished_requests():
+    wait = load(ROLES / "loadbalancer/tasks/traffic.yml")[-1]
+    assert (wait["ansible.builtin.import_tasks"], wait["when"]) == ("connections.yml", 'loadbalancer_traffic == "stop"')
+    port, = re.findall(r"bind 0\.0\.0\.0:(\d+)", (ROLES / "database_proxy/templates/haproxy.cfg.j2").read_text(encoding="utf-8"))
+    assert wait["vars"] == {"loadbalancer_connection_filter": ["sport", "!=", f":{port}"]}
+
+
+def test_a_machine_is_removed_only_after_its_application_stopped_and_every_connection_closed():
+    play, = load(ANSIBLE / "playbooks/deploy/drain.yml")
+    traffic, stop, closed = play["tasks"]
+    assert traffic["vars"] == {"loadbalancer_traffic": "stop"}
+    assert "docker stop" in stop["ansible.builtin.shell"] and "kill" not in stop["ansible.builtin.shell"]
+    assert closed["ansible.builtin.include_role"]["tasks_from"] == "connections"
+    assert closed["vars"] == {"loadbalancer_connection_filter": []}
+
+
+def test_a_machine_that_is_already_gone_does_not_block_the_removal():
+    stop = load(ANSIBLE / "playbooks/deploy/drain.yml")[0]["tasks"][1]
+    assert stop["ignore_unreachable"] is True and stop["ignore_errors"] is True
+
+
+def test_docker_waits_longer_than_the_backend_needs_to_finish_its_work():
+    container = next(task["community.docker.docker_container"] for task in load(ROLES / "backend/tasks/main.yml")
+                     if "community.docker.docker_container" in task)
+    assert "graceful-timeout" not in (ANSIBLE.parent / "apps/backend/Dockerfile").read_text(encoding="utf-8")
+    drain = load(ANSIBLE / "playbooks/deploy/drain.yml")[0]["tasks"][1]["ansible.builtin.shell"]
+    limit = re.search(r"docker stop --time (\d+)", drain)
+    assert container["stop_timeout"] > 30 and limit and int(limit.group(1)) > 30
 
 
 @pytest.mark.parametrize("play, pool", [(0, "backend"), (1, "frontend")])

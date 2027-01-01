@@ -85,7 +85,7 @@
 | | 13 | **Vòng lặp tự scale** thay webhook → lab L5 | Xong (PR 76), lab L5 đạt |
 | Hoàn thiện | Lab | Đổi card mạng cả ba node sang `vmxnet3`, bỏ USB (không có code) | Xong, đã thử tải |
 | | 14 | Keepalived theo dõi HAProxy | Xong (PR 78); thử trên cụm thật ở L6 |
-| | 14b | Giữ sẵn kết nối: Nginx → backend → database, rồi đo lại CPU của LB | Đã đo trên cụm (PR 79, 80); tự scale qua VIP lộ lỗi `03` đo lại tải, đã sửa code, chờ chạy lại |
+| | 14b | Giữ sẵn kết nối: Nginx → backend → database, rồi đo lại CPU của LB | Đã đo trên cụm (PR 79, 80). Thêm máy dưới tải thật đã đạt (PR 81); bớt máy lộ lỗi `04` đợi nhầm kết nối database, đã sửa code (PR 82), chờ chạy lại |
 | | 15 | **Workflow 00** | Chưa làm |
 | | 16 | Siết quyền truy cập Proxmox → lab L6 | Chưa làm |
 | | 17 | Dọn dẹp và tài liệu | Chưa làm |
@@ -831,10 +831,10 @@ check ──→ drain ──→ delete ──→ clean ──→ summary
 | Job | Việc làm | Output / điều kiện xong |
 |---|---|---|
 | `check` | So sánh file với Proxmox, chọn các máy số lớn nhất, kiểm tra các máy ở lại. Không đổi gì | Tên và VMID các máy phải bớt, tổng số máy mới |
-| `drain` | Từng máy: Nginx trên các LB ngừng gửi request mới, đợi request đang dở xong; sau đó hỏi app qua VIP | VIP trả lời đúng |
+| `drain` | Từng máy: Nginx trên các LB ngừng gửi request mới, đợi request đang dở xong, tắt êm app, đòi không còn kết nối nào với LB; sau đó hỏi app qua VIP. Lý do ở mục PR 14b | VIP trả lời đúng |
 | `delete` | Terraform xóa đúng danh sách VMID, rồi ghi số máy ngay | File ghi số mới |
 | `clean` | Cập nhật Nginx và Prometheus theo file, kiểm tra cả cụm | Mọi máy còn lại đạt |
-| `restore` | Đưa máy vừa rút trở lại Nginx theo file, hỏi lại VIP | Workflow vẫn đỏ |
+| `restore` | Bật lại app trên máy vừa rút, đưa nó trở lại Nginx theo file, hỏi lại VIP | Workflow vẫn đỏ |
 
 **Input:** `backend` và `frontend` là tổng số máy muốn có, để trống là giữ nguyên; `check_load` (vòng lặp đặt `true`, chạy tay mặc định `false`) chỉ bớt số máy mà tải cho phép. Không xuống dưới `baseline`, bấm tay được bớt nhiều máy một lần.
 
@@ -1321,7 +1321,54 @@ Phương án không chọn: `03` đo lại bằng mốc 60%. Sửa được lỗ
 
 *Thứ tự triển khai:* vòng lặp đang cài trên CT120 còn gửi `check_load` cho `03`, GitHub sẽ từ chối input lạ. Merge xong phải chạy lại `deploy/autoscaler.yml` trước khi bật vòng lặp.
 
-**Chưa kiểm chứng:** thêm rồi bớt máy dưới tải thật qua VIP với bản sửa này.
+**Lần 2: thêm máy đạt, bớt máy chưa đạt** (31/12/2026, giờ UTC, sau PR 81)
+
+| Lúc | Việc | Kết quả |
+|---|---|---|
+| 18:56 | Vòng lặp thấy 69%, gọi [`03`](https://github.com/TungLamisreal/proxmox_github_actions/actions/runs/53020953692) | Xanh, be-4 nhận request lúc 19:01:43, khoảng 5,5 phút |
+| 19:04 | Dừng tải | 950.264 request tải đều `200`, 63 request quá 1 giây, chậm nhất 7,11 giây |
+| 19:14 và 19:17 | Vòng lặp gọi `04` ([lần 1](https://github.com/TungLamisreal/proxmox_github_actions/actions/runs/53023496097), [lần 2](https://github.com/TungLamisreal/proxmox_github_actions/actions/runs/53023881779)) | Đỏ ở `drain`. `restore` chạy đúng, chưa xóa gì. Đỏ hai lần nên vòng lặp tự khóa `04` |
+
+| Trung bình | 3 backend | Đang tạo máy | 4 backend |
+|---|---|---|---|
+| Request/giây | 1.955 | 1.360 | 1.764 |
+| p95 | 30 ms | 65 ms, cao nhất 174 ms | 45 ms |
+| CPU mỗi backend | 66–80% | 47–58% | 42–55% |
+| CPU node1 | 77% | 83%, cao nhất 91% | 80% |
+| CPU node2 / node3 | 39 / 42% | 40 / 41% | 31 / 32% |
+| RAM cao nhất mỗi node, trên 7,5 GB | 4,6 GB | 4,8 GB | 4,6 GB |
+
+Máy mới vào đúng node1, node bận nhất, vì `choose_nodes` xếp theo số máy đã thêm rồi tới RAM trống. CT120 vừa tạo tải vừa chạy `03` trên node1 nên số của node1 bị đội lên. Đổi cách chọn node là việc riêng, chưa duyệt.
+
+*Nguyên nhân `04` đỏ:* trước khi xóa, `04` đợi tới khi LB không còn kết nối nào với máy đó. Từ khi có pool, backend giữ sẵn kết nối tới database, mà đường này đi qua HAProxy trên LB. Cả hai lần đều còn đúng một kết nối như vậy, `VIP:5432 ↔ be-4`. Nó đang rảnh nhưng bị đếm như một request dở. `05` và phần dọn của `03` dùng chung bước đợi này. CI không bắt được vì database trong test được gọi thẳng, không qua LB.
+
+*Đã chốt ngày 2027-01-01:*
+
+```
+LB ngừng gửi request mới
+   ▼
+đợi request xong, tối đa 30 giây      bỏ qua kết nối tới cổng 5432
+   ▼                  quá hạn ─→ không xóa, restore, đỏ
+tắt êm app (docker stop, tối đa 40 giây)   gunicorn làm nốt việc dở trong 30 giây, pool đóng theo
+   ▼
+đòi không còn kết nối nào, kể cả database
+   ▼                  quá hạn ─→ không xóa, restore, đỏ
+hỏi app qua VIP ─→ delete
+```
+
+| Phương án | Vì sao không chọn |
+|---|---|
+| Đợi hơn 60 giây cho HAProxy tự cắt kết nối rảnh | Lần bớt máy nào cũng chậm thêm, và vẫn không phân biệt được kết nối rảnh với kết nối đang ghi |
+| Chỉ bỏ qua cổng 5432, không tắt app | Khách bỏ đi giữa chừng thì request biến mất nhưng câu ghi vẫn có thể đang chạy |
+
+- Docker mặc định chỉ đợi 10 giây rồi giết app, ngắn hơn 30 giây của gunicorn. Vì vậy role backend đặt `stop_timeout: 40`, `05` thay container cũng được hưởng. `drain.yml` ghi thẳng 40 giây trong lệnh, vì container tạo từ trước chưa có mức này.
+- Máy đã bị xóa từ lần chạy dở trước thì bỏ qua bước tắt app, để bấm lại `04` vẫn làm tiếp được. Task này cần cả `ignore_errors`: playbook có `any_errors_fatal`, và Ansible 2.21.5 vẫn dừng nếu chỉ có `ignore_unreachable`. CI đã bắt được chỗ này.
+- `restore` phải bật app trước khi LB gửi request, vì app có thể đã bị tắt.
+- Giới hạn: giao dịch chạy quá 30 giây sau lệnh tắt sẽ bị cắt, PostgreSQL hủy phần chưa commit.
+
+*Test:* `scaling.sh` cho database đi qua một LB như cụm thật. Một phiên khác khóa một dòng 30 giây, khách sửa dòng đó rồi bỏ đi sau 2 giây; rút máy xong thì dữ liệu phải có trong database. Sau đó bật lại app và cho nhận request. Commit đầu của nhánh chỉ có test, để CI cho thấy lỗi trước khi sửa.
+
+**Chưa kiểm chứng trên cụm thật:** `04` và `05` với bản sửa này. be-4 vẫn đang chạy; chạy tay `04` với `backend: 3`, `frontend: 3` để gỡ, một lần xanh cũng mở khóa `04` cho vòng lặp.
 
 ### PR 15: Workflow 00
 

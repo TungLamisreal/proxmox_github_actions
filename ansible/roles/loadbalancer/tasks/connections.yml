@@ -1,0 +1,10 @@
+- name: Wait until the load balancers have no connection with this machine
+  ansible.builtin.command:
+    argv: "{{ ['ss', '-Htn', 'state', 'established', 'dst', hostvars[inventory_hostname].ansible_host] + loadbalancer_connection_filter }}"
+  loop: "{{ groups.loadbalancers }}"
+  delegate_to: "{{ item }}"
+  register: loadbalancer_connections
+  until: loadbalancer_connections.stdout | length == 0
+  retries: 30
+  delay: 1
+  changed_when: false

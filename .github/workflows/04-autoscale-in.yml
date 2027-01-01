@@ -80,7 +80,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/ansible-env
       - run: python3 scripts/render_inventory.py --capacity "$CAPACITY" --output ansible/inventory.ini
-      - name: Take the machines out of Nginx and finish their requests
+      - name: Take the machines out of Nginx, finish their work and stop the applications
         working-directory: ansible
         run: ansible-playbook playbooks/deploy/drain.yml -e "drained_machines=$HOSTS"
       - run: python3 scripts/check_release.py --without-database
@@ -181,11 +181,16 @@ jobs:
       && needs.delete.outputs.attempted != 'true'
     runs-on: self-hosted
     timeout-minutes: 10
+    env:
+      HOSTS: ${{ needs.check.outputs.hosts }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/ansible-env
       - run: python3 scripts/check_machines.py --recorded "$CAPACITY"
       - run: python3 scripts/render_inventory.py --capacity "$CAPACITY" --output ansible/inventory.ini
+      - name: Start the applications again
+        working-directory: ansible
+        run: ansible-playbook playbooks/deploy/app.yml --limit "$HOSTS"
       - name: Return the load balancers to the recorded machines
         working-directory: ansible
         run: ansible-playbook playbooks/deploy/app.yml --limit loadbalancers
