@@ -66,6 +66,14 @@ def test_every_archive_is_stored_and_the_build_container_is_removed(host):
     assert sources == ["shared:vztmpl/debian.tar.zst"] + 3 * ["shared:vztmpl/base.tar.zst"]
 
 
+def test_only_the_observer_archive_gets_grafana(host):
+    _, log = host.run("build-archives.sh")
+    creates = [index for index, line in enumerate(log) if line.startswith("create")]
+    downloads = [index for index, line in enumerate(log) if line.endswith("bash /tmp/scripts/download-grafana.sh")]
+    assert len(downloads) == 1
+    assert creates[2] < downloads[0] < creates[3]
+
+
 def test_every_archive_passes_its_role_check_before_it_is_cleaned_and_packed(host):
     _, log = host.run("build-archives.sh")
     steps = [line for line in log if any(name in line for name in ("role-gate.sh ", "sanitize.sh", " tar ")) and line.startswith("exec")]

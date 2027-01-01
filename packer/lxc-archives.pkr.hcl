@@ -23,6 +23,11 @@ build {
     destination = local.workspace
   }
 
+  provisioner "file" {
+    source      = "${path.root}/../monitoring/grafana/download.sh"
+    destination = "${local.workspace}/download-grafana.sh"
+  }
+
   provisioner "shell" {
     environment_vars = [
       "ARCHIVE_STORAGE=${local.templates.storage}",

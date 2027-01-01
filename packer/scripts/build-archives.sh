@@ -22,5 +22,5 @@ build_archive() {
 
 build_archive base "$DEBIAN_ARCHIVE" "$BASE_ARCHIVE" 01-base-packages.sh 01-locale.sh
 build_archive lb "$BASE_ARCHIVE" "$LOADBALANCER_ARCHIVE" 20-lb-packages.sh
-build_archive observer "$BASE_ARCHIVE" "$OBSERVER_ARCHIVE" 21-observer-packages.sh
+build_archive observer "$BASE_ARCHIVE" "$OBSERVER_ARCHIVE" download-grafana.sh 21-observer-packages.sh
 build_archive tunnel "$BASE_ARCHIVE" "$TUNNEL_ARCHIVE" 22-tunnel-packages.sh
