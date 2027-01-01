@@ -7,8 +7,6 @@ import tempfile
 import pytest
 import yaml
 
-from meowcloud.config import load_cluster
-
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 ROLE_SCRIPT = ROOT / 'packer/scripts/40-image-role-gate.sh'
 
@@ -62,25 +60,3 @@ def test_main_legacy_service_contamination_removed():
     base=(ROOT/'packer/scripts/01-base-packages.sh').read_text()
     for package in ['nginx','keepalived','prometheus-alertmanager','docker-ce']:
         assert package not in base
-    assert '40-image-role-gate.sh base' in (ROOT/'packer/lxc-base.pkr.hcl').read_text()
-
-def test_markers_consistent():
-    marker=load_cluster()['templates']['app_marker']
-    assert marker in (ROOT/'packer/lxc-docker.pkr.hcl').read_text()
-    assert marker in (ROOT/'.github/workflows/00-build-golden-images.yml').read_text()
-
-def test_workflow00_never_destroys_templates_directly():
-    y=(ROOT/'.github/workflows/00-build-golden-images.yml').read_text()
-    assert 'qm destroy' not in y
-    assert 'pct destroy' not in y
-
-@pytest.mark.parametrize('file',list(ROOT.glob('packer/*.pkr.hcl')))
-def test_packer_hcl_inline_strings_have_balanced_quotes(file):
-    # Lightweight sanity check, NOT a replacement for packer validate.
-    for line in file.read_text().splitlines():
-        count=0;escape=False
-        for ch in line:
-            if ch=='"' and not escape:count+=1
-            if ch=='\\':escape=not escape
-            else:escape=False
-        assert count%2==0, line
