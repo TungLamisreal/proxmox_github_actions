@@ -86,7 +86,8 @@
 | Hoàn thiện | Lab | Đổi card mạng cả ba node sang `vmxnet3`, bỏ USB (không có code) | Xong, đã thử tải |
 | | 14 | Keepalived theo dõi HAProxy | Xong (PR 78); thử trên cụm thật ở L6 |
 | | 14b | Giữ sẵn kết nối: Nginx → backend → database, rồi đo lại CPU của LB | Đã đo trên cụm (PR 79, 80). Thêm máy dưới tải thật đã đạt (PR 81); bớt máy lộ lỗi `04` đợi nhầm kết nối database, đã sửa (PR 82) và chạy tay `04` xanh trên cụm. Còn vòng lặp tự gọi `04` với bản sửa |
-| | 15 | **Workflow 00** | Chưa làm |
+| | 14c | SSH thẳng vào IP riêng của node, tách từ PR 16 | Code xong, chờ CI |
+| | 15 | **Workflow 00**: tạo bộ template mới cạnh bộ cũ | Thiết kế đã duyệt, làm sau PR 14c |
 | | 16 | Siết quyền truy cập Proxmox → lab L6 | Chưa làm |
 | | 17 | Dọn dẹp và tài liệu | Chưa làm |
 
@@ -1383,21 +1384,224 @@ Tải nhẹ được gửi từ laptop thay vì CT120, để không đội CPU c
 
 **Chưa kiểm chứng trên cụm thật:** `05` với bản sửa này; vòng lặp tự gọi `04` có `check_load`; câu ghi còn kẹt trong database lúc rút máy (mới thử trong CI).
 
+### PR 14c: SSH thẳng vào IP riêng của node
+
+**Trạng thái:** duyệt và viết code ngày 2027-01-01, chưa push nên CI chưa chạy.
+
+**Ví dụ lỗi:** `00` hỏi "máy gốc 9000 có đó không" bằng `qm config 9000`, gửi tới 192.168.150.49. Lệnh này chỉ thấy máy nằm trên chính node trả lời. 9000 ở node1, mà cả ba node cùng giữ .49:
+
+```
+CT120 ── qm config 9000 ──→ .49 ─┬─ node1 trả lời → thấy 9000, chạy tiếp
+                                 ├─ node2 trả lời → "không có", workflow đỏ
+                                 └─ node3 trả lời → "không có", workflow đỏ
+```
+
+Đo ngày 2027-01-01: node1 thấy, node2 và node3 báo lỗi. Hiện .49 đang do node1 trả lời, nhưng không có gì giữ cho nó đứng yên.
+
+**Sửa:** lấy riêng phần này của PR 16 (siết quyền truy cập Proxmox) làm trước, vì `00`, `01`, `02`, `06` đều cần.
+- `config/cluster.json` thêm `network.node_addresses`: node1 → .10, node2 → .11, node3 → .12.
+- `run_on_host` trong `scripts/meowcloud/proxmox.py` SSH tới địa chỉ của node đầu danh sách. CT120 cũng nằm trên node1, nên không thêm điểm hỏng mới.
+- `security.yml` đang tự tính ba IP này bằng `item + 9`; đổi sang đọc `cluster.json`.
+- Web API vẫn dùng .49: node nào trả lời cũng chuyển được yêu cầu tới đúng node.
+
+**Không làm ở đây:** token, TLS, gỡ key cũ. Ba việc đó ở lại PR 16.
+**Test:** đích SSH là IP riêng của node đầu danh sách; `cluster.json` bị từ chối khi thiếu, thừa hoặc trùng địa chỉ node; `security.yml` thêm đúng mọi node trong `cluster.json`, kể cả khi có node thứ tư.
+
+| Đã kiểm tra | Kết quả |
+|---|---|
+| `test_proxmox_host`, `test_cluster_config` trên laptop | 31 test đạt. Laptop không có `pytest` nên dùng bộ chạy tạm, CI mới là kết quả chính thức |
+| `test_security_playbook` | Chưa chạy, cần Ansible nên chờ CI |
+| SSH từ CT120 tới .10, .11, .12 bằng `id_ed25519_pve` | Đúng node1, node2, node3; chỉ node1 thấy 9000 |
+
+Workflow `00` cũ vẫn gọi .49 cho tới khi được viết lại ở PR 15.
+**Hoàn tác:** revert PR. Không đổi gì trên cụm.
+
 ### PR 15: Workflow 00
 
-**Lý do:** khoảng 200 dòng Bash trong YAML. Làm sau cùng vì template cũ vẫn dùng được.
-**File:** viết lại `00`; tạo `scripts/verify_templates.sh`; sửa image baseline để `/health` khớp với app; Packer và các lệnh SSH tới Proxmox dùng key Proxmox.
-**Gộp template:** còn một template app và một template DB, cộng máy gốc 9000. `01` tìm node đang giữ template thay vì dùng bảng cố định. Trước khi xóa template thừa, thử HA chuyển một template tạm khi tắt node3 rồi clone từ nó. Không được thì giữ cách cũ.
-**Cài sẵn vào template**, để dựng lại không phải tải từ Internet. Lần chạy `01` ngày 2026-12-27 mất hơn 10 phút chỉ để tải bộ cài Grafana 482 MB ở tốc độ khoảng 0,44 MB/s.
+**Trạng thái:** chủ repo duyệt **bản ngắn** ngày 2027-01-01. Chưa có code, làm sau PR 14c (SSH thẳng vào IP riêng của node).
 
-| Template | Cài sẵn |
+**Lý do:** `00` tạo template cho mọi máy, nhưng đang là một job 90 phút với khoảng 200 dòng Bash trong YAML. Hỏng ở bước cuối thì phải làm lại từ đầu. Nó cũng không chịu chạy khi template cũ còn đó, mà không có bước nào xóa template cũ.
+
+| | Bản ngắn (đề xuất) | Bản đầy đủ |
+|---|---|---|
+| Làm gì | Chia job, đưa Bash ra script có test, tạo bộ mới cạnh bộ cũ, còn một template app và một template database, cài sẵn Grafana, Loki, Alloy cho observer | Thêm: cài sẵn HAProxy, etcd, Patroni |
+| Được gì | `00` dễ đọc, hỏng đâu chạy lại đó; `01` dựng từ đầu không phải tải Grafana 482 MB | Thêm: bớt vài gói nhỏ |
+| Mất gì | `00` lâu hơn vì tải Grafana thay cho `01`, khoảng 18 phút ở tốc độ 0,44 MB/s | Sửa thêm nhiều role Ansible |
+
+Chọn bản ngắn vì hệ thống đang chạy đúng mà không cần phần thêm. Phần thêm nằm ở mục [Mở rộng: template cài sẵn phần mềm](#mở-rộng-template-cài-sẵn-phần-mềm).
+
+#### Ý chính: xây cạnh, không xóa trước
+
+Sáu máy ứng dụng hiện là linked clone của 9100, nên không xóa 9100 được. Xóa hết rồi mới tạo lại cũng nguy hiểm: `00` mà đỏ thì `01` không còn gì để dựng lab. Trong 12 lần chạy gần nhất có 3 lần đỏ và 2 lần bị hủy. Vì vậy bộ mới dùng số mới:
+
+| | Đang dùng | Bộ mới | Dung lượng bộ mới |
+|---|---|---|---|
+| App | 9100, 9101, 9102 | **9110** | khoảng 1,7 GiB |
+| Database | 9001, 9002, 9003 | **9011** | khoảng 1,9 GiB |
+| File nén trên `shared-fs` | `...-v2.tar.zst` | `...-v3.tar.zst` | khoảng 0,7 GiB |
+| Máy gốc của database | 9000 | 9000, giữ nguyên | 0 |
+
+Đã kiểm tra: hai số mới còn trống, Ceph còn 61 GiB dùng được.
+
+```
+branch PR 15      cluster.json ghi số MỚI ──→ chạy 00 từ branch này ──→ bộ mới nằm cạnh bộ cũ
+branch rebuild    cluster.json ghi số CŨ  ──→ 01, 03 vẫn dùng bộ cũ, không bị gián đoạn
+                                                   │ 00 xanh
+                                                   ▼
+                       merge PR 15 = chuyển sang bộ mới
+                                                   │ L6 đạt
+                                                   ▼
+                       chủ repo tự xóa bộ cũ, giữ 9000
+```
+
+Chạy `00` **trước khi merge**, chọn đúng branch của PR. Nếu merge trước, `01` và `03` sẽ dừng với câu "Run workflow 00" cho tới khi `00` xanh. Hai workflow này dừng an toàn, nhưng không đáng để lab mất khả năng thêm máy trong lúc chờ.
+
+**Hoàn tác:** chưa merge thì không có gì để hoàn tác, chỉ xóa bộ mới. Đã merge thì revert PR, số cũ quay lại và bộ cũ vẫn còn.
+
+#### Đổi tên file nén làm `01` muốn thay máy
+
+Terraform nhớ LB được tạo từ file `v2`. Khi `cluster.json` ghi `v3`, nó hiểu là phải xóa LB rồi tạo lại.
+
+| Kiểm tra | Kết quả |
 |---|---|
-| Observer | Grafana, Loki, Alloy, etcd |
-| LB | HAProxy |
-| DB | etcd, image Patroni thay cho `postgres:15-alpine` |
+| Source provider 0.119.0 | `template_file_id` là `ForceNew`: đổi giá trị là thay máy. Sáu máy bị ảnh hưởng: 2 LB, observer, 3 tunnel |
+| `plan_gate.py` với luật `no-delete` | Chặn plan đó, `01` đỏ trước khi đổi gì |
 
-Template chỉ chứa phần mềm, mọi dịch vụ ở trạng thái tắt. Cấu hình, chứng chỉ, mật khẩu và dữ liệu vẫn do Ansible đưa vào. Role giữ bước cài: có sẵn thì bỏ qua, thiếu thì tải. Phiên bản Grafana chỉ ghi ở một nơi cho cả Packer và role.
-**Test:** thiếu template, sai marker, không xóa template đang dùng; `packer validate` trong CI.
+Vậy không mất máy, nhưng `01` sẽ không chạy được từ lúc merge tới `02` của L6. **Sửa:** thêm `operating_system[0].template_file_id` vào `ignore_changes` của ba loại máy này. Database và app đã làm như vậy với `clone`: template chỉ có ý nghĩa lúc máy được tạo. Đổi lại, máy đang chạy chỉ nhận file nén mới sau `02` rồi `01`.
+
+Đây là đổi hành vi nên đi một commit riêng. **Chưa thử bằng Terraform thật**; CI sẽ plan từ một state mẫu ghi `v2` và yêu cầu không có lệnh thay máy.
+
+#### Một template cho mỗi loại
+
+Chủ repo đề xuất ngày 2027-01-01. Hiện có ba bản mỗi loại, nhưng cụm chỉ dùng một phần:
+
+| Template | Ai đang dùng | Vì sao một bản là đủ |
+|---|---|---|
+| App | Cả sáu máy clone từ 9100. 9101 và 9102 không có máy nào | Ổ gốc nằm trên Ceph nên node nào cũng đọc được. be-2, be-3 đang chạy như vậy |
+| Database | 9002, 9003. 9001 không có máy nào | `01` đã đòi đủ ba node mới chạy, và máy database là bản chép đầy đủ nên tạo xong không cần template nữa |
+
+Cả hai template được tạo ở node đầu danh sách, nhưng **không gắn với node đó**: `01` và `03` hỏi cụm xem template đang ở đâu rồi clone từ đấy. App đã làm vậy; PR này làm giống thế cho database, thay cho bảng node → VMID trong `cluster.json`. Nhờ vậy dời template sang node khác, hoặc cụm có 5–7 node, đều không phải sửa code.
+
+ Clone sang node khác: app đang chạy thật; database đã thấy trong source provider 0.119.0 (ổ dùng chung thì clone thẳng sang node đích), **chưa chạy thật**, L6 sẽ thử.
+
+**Khi một node chết**, web vẫn chạy bằng máy ở hai node còn lại, nhưng `03` chưa thêm máy được. Số bản template không đổi được điều này:
+
+| Node chết | `03` dừng ở đâu |
+|---|---|
+| node2 hoặc node3 | Bước kiểm tra database: nó đòi đủ hai database trả lời, mà một cái nằm trên node vừa chết |
+| node1, CT120 chưa chuyển đi | Không có nơi chạy |
+| node1, CT120 và observer đã sang node khác | Bước kiểm tra LB (LB-1 ở node1), rồi tới Terraform: nó phải đọc be-1 và fe-1 trên node đã chết nên `plan` lỗi |
+
+Suy ra từ code và source provider, chưa tắt node để thử.
+
+**Khi chủ repo bật HA (`started`) cho máy quan trọng:**
+
+| Máy | Trạng thái HA | Lý do |
+|---|---|---|
+| CT120, observer | `started` | Chỉ có một bản, không có máy thay. Mỗi lần chỉ hai máy khởi động lại nên SSD chịu được |
+| Template 9110 | `stopped` | Template không khởi động được nên không dùng `started`. `stopped` vẫn cho HA chuyển file cấu hình sang node khác, không tốn SSD |
+| db-01, db-02 | giữ `ignored` | Patroni đã tự chuyển máy chính. Nếu cũng `started` thì observer **không còn chỗ để sang**: luật `meow-etcd-voter-spread` cấm ba máy này chung node, mà mất một node chỉ còn hai node, mỗi node đã có một database |
+| LB-1, LB-2 | giữ `ignored` | Keepalived đã chuyển VIP |
+
+- HA bỏ qua máy `ignored` khi tính luật "không chung node", nên observer chuyển được khi hai database ở `ignored`. Đã đọc trong source HA trên node1, chưa thử thật.
+- Đánh đổi: observer sang chung node với một database. Node đó chết tiếp thì mất hai trong ba phiếu etcd.
+- Node đang giữ máy `started` mà mất liên lạc với cụm khoảng một phút thì tự khởi động lại, kéo theo mọi máy trên node đó.
+- **Cụm từ 5 node trở lên:** observer còn node trống để sang, nên database có thể để `started`. Vẫn một template mỗi loại, vì node nào cũng đọc được ổ gốc trên Ceph.
+- PR 15 không đổi trạng thái HA nào. Chủ repo tự đổi trên giao diện Proxmox sau khi `00` tạo xong 9110.
+
+#### Sơ đồ job
+
+```
+check ──→ archives ──→ app-template ──→ database-template ──→ verify ──→ summary
+chỉ đọc   base, LB,     9110             9011                  hỏi đúng
+          observer,                                            những gì 01
+          tunnel                                               sẽ hỏi
+          ~7 phút       ~2 phút          ~3 phút
+```
+
+Thời gian lấy từ lần chạy xanh ngày 2026-11-01. Lần đó tạo sáu template, mất 21 phút.
+
+| Job | Làm gì | Dừng khi |
+|---|---|---|
+| `check` | Hỏi cả cụm qua API `/cluster/resources`, không hỏi riêng node nào | Có node offline, Ceph không khỏe, thiếu 9000 hoặc file Debian gốc, số mới đã có máy, còn sót máy build 997, thiếu Packer hoặc key |
+| `archives` | Tạo bốn file nén | Cài đặt lỗi, hoặc máy chứa phần mềm không thuộc vai trò của nó |
+| `app-template` | Tạo 9110 | 9110 đã tồn tại, hoặc cài đặt lỗi |
+| `database-template` | Chép 9000 thành 9011 rồi cài Docker | 9011 đã tồn tại, hoặc cài đặt lỗi |
+| `verify` | Template app, template database, đủ file nén, 9000 còn nguyên | Thiếu bất kỳ thứ gì |
+
+`verify` gọi chung hàm với bước kiểm tra đầu của `01`. Như vậy `00` xanh nghĩa là `01` chấp nhận bộ template đó, không có hai định nghĩa "template tốt" lệch nhau.
+
+#### File
+
+| File | Thay đổi |
+|---|---|
+| `.github/workflows/00-build-golden-images.yml` | Viết lại, chỉ điều phối. Secret qua `env`, `permissions: contents: read`, giữ concurrency group |
+| `scripts/build_templates.py` | Mới. Hai lệnh `check` và `verify` |
+| `scripts/meowcloud/proxmox.py` | `check_templates` chuyển từ `provision_preflight.py` ra chỗ dùng chung |
+| `packer/lxc-archives.pkr.hcl` | Gộp `lxc-base` và `lxc-roles`, vì cả hai cùng làm "tạo máy tạm, cài, nén, xóa máy tạm" |
+| `packer/scripts/build-archives.sh` | Đổi tên từ `build-role-archives.sh`, tạo cả bốn file |
+| `packer/scripts/21-observer-packages.sh` | Cài thêm Grafana, Loki, Alloy, để ở trạng thái tắt |
+| `monitoring/grafana/download.sh` | Tách phần tải từ `install.sh`, dùng chung cho Packer và `01`, để link, phiên bản và checksum chỉ ghi một nơi |
+| `packer/lxc-app-template.pkr.hcl`, `packer/scripts/build-app-template.sh` | Thay `lxc-docker.pkr.hcl`; phần lệnh dài chuyển sang script để test được |
+| `packer/db-kvm.pkr.hcl` | Ba khối giống nhau còn một |
+| `packer/scripts/10-preload-web-images.sh` | Bỏ `db_primary` ghi cứng trong `/health` |
+| `config/cluster.json`, `scripts/meowcloud/config.py` | Số mới, tên file mới, số máy gốc, số máy build, tên file Debian gốc. Trùng VMID thì từ chối |
+| `terraform/platform/` | `ignore_changes` như trên; hai máy database clone từ cùng một template, node của nó do `01` truyền vào |
+| `ci.yml` | Thêm job `packer` |
+
+- **Packer tự đọc `cluster.json`** bằng `jsondecode(file(...))`, giống Terraform. Nhờ vậy .49 không còn nằm trong bốn file, và YAML không phải truyền VMID.
+- **Key:** SSH vào Proxmox dùng `id_ed25519_pve`. `id_ed25519` chỉ còn để vào máy build database và làm public key trong template app.
+- **File nén:** ghi vào `.staging` rồi `mv`, cho cả base. Trước đây base ghi thẳng vào tên cuối, đứt giữa chừng là còn lại file hỏng.
+- **Phiên bản:** ghim plugin Proxmox `= 1.2.4`, CI dùng Packer 1.16.2, đúng bản trên CT120. Bỏ `apt-get install` ở mỗi lần chạy.
+- **Grafana, Loki, Alloy:** `01` đã có sẵn phép kiểm tra "cài rồi thì bỏ qua", nên không phải sửa role. Cấu hình, mật khẩu và dữ liệu vẫn do `01` đưa vào. Observer đang chạy không bị đụng tới.
+- **`cloudflared` vẫn tải bản `latest`.** Ghi nhận, chưa sửa trong PR này.
+
+#### Xử lý lỗi
+
+| Job | Thay đổi gì | Lỗi có thể gặp | Phát hiện bằng gì | Phương án | Tự động hay thủ công |
+|---|---|---|---|---|---|
+| `check` | Không | Node offline, thiếu máy gốc, số đã dùng, còn máy build | API của cụm | Fail-closed, in tên và node của từng máy vướng | Thủ công |
+| `archives` | Máy tạm 997, file `v3` | Tải gói lỗi, sai vai trò | Mã lỗi, `40-image-role-gate.sh` | Bù trừ: xóa đúng máy tạm do lần này tạo. File cuối chưa bị đụng | Tự động, rồi bấm "Re-run failed jobs" |
+| `app-template` | Máy 9110 | Cài đặt lỗi | Mã lỗi | Bù trừ: xóa 9110 nếu lần này tạo ra và nó chưa thành template | Tự động, rồi bấm "Re-run failed jobs" |
+| `database-template` | Máy 9011 | Cài đặt lỗi | Mã lỗi của Packer | Bù trừ: Packer tự xóa máy build của nó | Tự động, rồi bấm "Re-run failed jobs" |
+| Mọi job build | Như trên | Bị hủy hoặc mất kết nối nên không kịp dọn | Job chạy lại thấy số đã tồn tại | Fail-closed, nêu đúng số và node | Thủ công: xóa máy đó |
+| `verify` | Không | Thiếu hoặc sai template | Cùng hàm với `01` | Fail-closed, chưa merge nên `01`, `03` vẫn dùng bộ cũ | Thủ công |
+
+- Không bao giờ tự xóa hay lặng lẽ dùng lại một template đã có.
+- "Re-run failed jobs" chạy lại đúng commit cũ. Nếu phải sửa code thì là một lần chạy mới từ đầu: `check` sẽ dừng và liệt kê template mới đã tạo để chủ repo xóa.
+- File `v3` không cần xóa tay, lần sau ghi đè bằng `mv`.
+
+#### Test
+
+| Test cũ, so chuỗi trong YAML | Test mới |
+|---|---|
+| `test_00_builds_db_one_by_one_with_fail_fast_and_acceptance` | `verify` đỏ khi thiếu một template; `summary` đỏ khi có job lỗi |
+| `test_00_refuses_existing_templates_instead_of_auto_deleting` | `check` dừng với từng số đã tồn tại và không gửi lệnh ghi nào |
+| `test_workflow00_never_destroys_templates_directly` | Chạy script build với `pct` giả: chỉ xóa máy do lần này tạo, không xóa máy có sẵn hay template |
+| `test_markers_consistent` | Template mang marker sai bị từ chối; `packer validate` với marker lấy từ một nơi |
+| `test_packer_hcl_inline_strings_have_balanced_quotes` | `packer validate` trong CI |
+| `test_db_builder_quiesces_apt_timers_inside_disposable_clone`, phần kiểm tra base trong `test_main_legacy_service_contamination_removed` | Giữ ý, trỏ sang file mới |
+
+Các nhánh lỗi phải có test: thiếu máy gốc, số đã có máy, còn 997, trùng VMID, sai marker, không tìm thấy template database, template đã chuyển sang node khác thì vẫn nhận, node offline, cài đặt lỗi giữa chừng, checksum Grafana sai, có sẵn Grafana thì không tải lại.
+
+#### Chạy thử trên lab
+
+`00` chạy được khi lab đang bật, vì chỉ có một máy build tại một thời điểm và nó nhỏ: 1 GB cho container, 512 MB cho máy database (mặc định của Packer, máy gốc 2 GB nhưng bản build không kế thừa). Mỗi node đang còn khoảng 3,4 GB.
+
+| Bước | Việc | Mong đợi |
+|---|---|---|
+| 1 | Chủ repo xem dải DHCP trên máy Firewall | Dải này không chứa IP tĩnh của lab. Máy build xin IP qua DHCP, trùng với LB hoặc backend thì dịch vụ hỏng |
+| 2 | Vòng lặp autoscale tắt, Ceph `HEALTH_OK`, không workflow nào đang chạy | Đúng cả ba |
+| 3 | Chạy `00`, chọn branch của PR 15 | Xanh, khoảng 30–40 phút, trong đó khoảng 18 phút tải Grafana |
+| 4 | Xem danh sách máy, hỏi web qua VIP | Có 9110 và 9011, sáu template cũ còn nguyên, web trả lời bình thường |
+| 5 | Merge, chạy `01` | Không máy nào bị thay |
+| 6 | Chạy `03` thêm một backend, rồi `04` bớt lại | Máy mới là clone của 9110 |
+
+**Dừng và hủy lần chạy nếu:** Ceph rời `HEALTH_OK`, một node còn dưới 1 GB RAM, hoặc VIP không trả lời. Không hạ bộ nhớ của Ceph để lấy chỗ. Lệnh cụ thể được viết khi code xong; mỗi lần chạy cần duyệt riêng.
+
+**Xong khi:** CI xanh có `packer validate`, mọi nhánh lỗi trên có test, `00` xanh trên lab và `01` không thay máy nào.
+
+**Thứ tự commit:** số máy gốc và kiểm tra trùng vào `cluster.json` → script Python và test → gộp file Packer → cài sẵn Grafana, Loki, Alloy → workflow mới → `ignore_changes` → bỏ `db_primary` → số mới → tài liệu.
 
 ### PR 16: Siết quyền truy cập Proxmox
 
@@ -1407,7 +1611,9 @@ Template chỉ chứa phần mềm, mọi dịch vụ ở trạng thái tắt. C
 **Rủi ro:** Proxmox có thể chỉ cho `root@pam` đặt một số tùy chọn LXC. Đọc tài liệu và thử một LXC trước. Nếu không được, giữ token và ghi rõ giới hạn.
 **Chủ repo tự làm:** tạo user, token và GitHub secret.
 
-**Phát hiện ở lab L4:** cả ba node cùng giữ địa chỉ quản trị `pve_api`, nên địa chỉ này có thể do node khác trả lời và SSH dừng vì khóa không khớp. `01`, `02`, `06` và một bước của `00` bị ảnh hưởng; `03` và `04` chỉ gọi web API nên không. Hướng sửa: SSH đi thẳng vào IP riêng của node, giữ nguyên địa chỉ quản trị. Không tắt kiểm tra khóa.
+**Đã tách ra:** lỗi cả ba node cùng giữ địa chỉ quản trị `pve_api`, phát hiện ở lab L4, chuyển sang PR 14c (SSH thẳng vào IP riêng của node). Không tắt kiểm tra khóa.
+
+**Kéo theo:** token mới phải đủ quyền để `00` tạo máy và chuyển thành template. Vì vậy L6 chạy lại `00`.
 
 ### PR 17: Dọn dẹp và tài liệu
 
@@ -1428,7 +1634,9 @@ Chủ repo bật cụm khi được báo, và tự chạy hoặc duyệt từng 
 | L3 | PR 10 | 05 deploy, rồi deploy image lỗi để thử rollback | VIP không khỏe sau rollback |
 | L4 | PR 12 | 03 rồi 04. Cố ý gây lỗi healthcheck để thử `compensate` | Pool cũ hoặc VIP không khỏe |
 | L5 | PR 13 | Tạo tải thật, xem hệ thống tự thêm rồi tự bớt máy | Vòng lặp gọi sai pool hoặc gọi lặp |
-| L6 | PR 16 | Xem VIP chỉ nằm trên một LB, rồi dừng HAProxy xem VIP chuyển. Chạy trọn 02 → 00 → 01 → 06 → 05 → 03/04 | Bất kỳ bước nào đỏ |
+| L6 | PR 16 | Xem VIP chỉ nằm trên một LB, rồi dừng HAProxy xem VIP chuyển. Chạy trọn 02 → **chủ repo xóa bộ template mới** (9110, 9011) → 00 → 01 → 06 → 05 → 03/04. Đạt hết thì chủ repo xóa bộ cũ (9100–9102, 9001–9003, file `v2`), giữ 9000 | Bất kỳ bước nào đỏ. `00` đỏ mà cần lab ngay: đưa số cũ trở lại `cluster.json` rồi chạy 01 |
+
+**Vì sao L6 xóa bộ mới chứ không xóa bộ cũ:** `00` cần số trống mới chạy, và nó phải chạy lại vì PR 16 đổi token và TLS. Bộ cũ đã dựng được lab nhiều lần nên giữ làm đường lui tới phút cuối. Chỉ xóa sau `02`, khi không còn máy nào là linked clone của template.
 
 **Chuẩn bị L1, làm một lần**
 1. Dừng `meowcloud-webhook.service`.
@@ -1470,6 +1678,34 @@ Làm sau PR 17, khi mọi luồng chính đã chạy thật. Không chặn các 
 
 **Lý do chưa làm:** thêm trạng thái phải quản lý, trong khi 3 phút chấp nhận được với đồ án.
 
+## Mở rộng: template cài sẵn phần mềm
+
+Grafana, Loki, Alloy đã đưa vào PR 15 (viết lại workflow 00). Phần còn lại là các gói nhỏ, không có thì `01` vẫn chạy đúng.
+
+| Template | Cài sẵn |
+|---|---|
+| Observer | etcd |
+| LB | HAProxy |
+| DB | etcd, image Patroni thay cho `postgres:15-alpine` |
+
+- Template chỉ chứa phần mềm, mọi dịch vụ ở trạng thái tắt. Cấu hình, chứng chỉ, mật khẩu và dữ liệu vẫn do Ansible đưa vào.
+- Role giữ bước cài: có sẵn thì bỏ qua, thiếu thì tải.
+- Ghim phiên bản `cloudflared` thay vì `latest`.
+
+## Mở rộng: thêm máy khi đang thiếu một node
+
+Hiện `03` cần đủ ba node (xem PR 15, viết lại workflow 00). Muốn nó chạy khi mất một node thì phải sửa ba chỗ, và cả `04`, `05` cũng gặp:
+
+| Chỗ dừng | Hướng sửa |
+|---|---|
+| Kiểm tra database và LB đòi đủ mọi máy | Chỉ đòi máy trên node còn sống, và vẫn phải có một máy chính và một LB giữ VIP |
+| Terraform đọc máy trên node chết | Không đọc lại máy cũ khi lập kế hoạch; gate vẫn chỉ cho tạo đúng máy mới |
+| CT120, observer, template ở node1 | HA như bảng trong PR 15 |
+
+Cụm càng nhiều node thì phần này càng đáng làm: 7 node mà mất một, không nên vì thế mà ngừng thêm máy.
+
+Làm cùng Giao thức Healing, vì cả hai đều phải định nghĩa "máy chết" giống nhau. Phải thử bằng cách tắt một node thật.
+
 ## Merge cuối
 
 Một PR từ `rebuild` vào `main`, chủ repo tự merge. PR này chạm `apps/**` nên sẽ kích hoạt workflow 05. Trước khi merge: bật sẵn cụm, hoặc đặt `MEOWCLOUD_APP_CICD_ENABLED=false`. Vòng lặp autoscale phải đang tắt; merge xong thì cài lại với ref mặc định `main` rồi mới bật.
@@ -1490,7 +1726,7 @@ CT120 đang giữ nhiều vai trò cùng lúc. Chưa tách trong lần làm lạ
 | Build image Patroni rồi gửi sang DB | Docker trên CT120 | Runner mới cần Docker, hoặc dùng registry nội bộ |
 | Vòng lặp autoscale và phần đọc log | `/opt/meowcloud-autoscaler`, `/opt/meowcloud-journal` | Đổi `network.runner` trong `cluster.json`, chạy lại `deploy/autoscaler.yml`, đặt lại token; vòng lặp phải đọc được file số máy |
 
-- PR 15 cài sẵn etcd và Patroni vào template DB thì bỏ được hai dòng trung chuyển và build image.
+- Cài sẵn etcd và Patroni vào template DB (xem phần mở rộng về template) thì bỏ được hai dòng trung chuyển và build image.
 
 ## Việc của chủ repo
 
