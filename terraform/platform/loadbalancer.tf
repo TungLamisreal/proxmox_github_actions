@@ -8,7 +8,7 @@ resource "proxmox_virtual_environment_container" "loadbalancer" {
   start_on_boot = false
 
   lifecycle {
-    ignore_changes = [node_name]
+    ignore_changes = [node_name, operating_system[0].template_file_id]
   }
 
   initialization {

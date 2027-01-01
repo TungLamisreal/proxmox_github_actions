@@ -7,6 +7,10 @@ resource "proxmox_virtual_environment_container" "tunnel" {
   started       = true
   start_on_boot = false
 
+  lifecycle {
+    ignore_changes = [operating_system[0].template_file_id]
+  }
+
   initialization {
     hostname = "tunnel-${count.index + 1}"
 

@@ -95,6 +95,8 @@ jobs:
           echo "interrupted: $INTERRUPTED"
           test "$REJECTED" = "failure false false"
           test "$INTERRUPTED" = "failure true false"
+      - name: Rename the archives below running containers
+        run: python3 tests/terraform_archive_change.py
       - name: Plan a destroy with the inputs of workflow 02
         run: |
           yq '.jobs.app.env | to_entries | .[] | .key + "=" + .value' .github/workflows/02-destroy-infra.yml | tee destroy.env
