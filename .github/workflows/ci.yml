@@ -58,6 +58,7 @@ jobs:
       TF_VAR_ssh_public_key_path: /tmp/ci-key.pub
       TF_VAR_template_node: node2
       TF_VAR_template_vmid: "9101"
+      TF_VAR_database_template_node: node1
     steps:
       - uses: actions/checkout@v4
       - uses: hashicorp/setup-terraform@v3

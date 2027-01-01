@@ -30,6 +30,7 @@ jobs:
     outputs:
       template_vmid: ${{ steps.check.outputs.template_vmid }}
       template_node: ${{ steps.check.outputs.template_node }}
+      database_template_node: ${{ steps.check.outputs.database_template_node }}
     steps:
       - uses: actions/checkout@v4
       - id: check
@@ -42,6 +43,8 @@ jobs:
     needs: [preflight]
     runs-on: self-hosted
     timeout-minutes: 30
+    env:
+      TF_VAR_database_template_node: ${{ needs.preflight.outputs.database_template_node }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/terraform-apply

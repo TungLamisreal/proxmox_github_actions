@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 
 from meowcloud.config import FIXED_GROUPS, POOLS, elastic_vmids, load_cluster, vmid
-from meowcloud.proxmox import api_get, select_app_template
+from meowcloud.proxmox import api_get, check_templates, select_app_template, select_database_template
 from meowcloud.runner import (
     STATE_DIRECTORY, VAULT_PASSWORD_FILE, missing_credentials, missing_files, running_autoscaler, stop_on,
     terraform_machines)
@@ -17,20 +17,6 @@ def check_runner(cluster):
     yield from missing_files(guest_key, f"{guest_key}.pub", cluster["ssh"]["pve_key"], VAULT_PASSWORD_FILE)
     if not os.access(STATE_DIRECTORY, os.W_OK):
         yield f"{STATE_DIRECTORY} is missing or not writable."
-
-
-def check_templates(cluster, guests, online_nodes):
-    templates = cluster["templates"]
-    storage = templates["storage"]
-    content = api_get(f"/nodes/{online_nodes[0]}/storage/{storage}/content?content=vztmpl")
-    available = {item["volid"] for item in content if item["size"]}
-    for name in templates["archives"].values():
-        if f"{storage}:vztmpl/{name}" not in available:
-            yield f"Template archive {name} is missing or empty. Run workflow 00."
-    usable = {(guest["vmid"], guest["node"]) for guest in guests if guest.get("template")}
-    for node, template in templates["database"].items():
-        if (template, node) not in usable:
-            yield f"Database template {template} is missing on {node}. Run workflow 00."
 
 
 def baseline_vmids(cluster):
@@ -68,22 +54,20 @@ def main():
 
     credentials = missing_credentials()
     problems = [*check_runner(cluster), *credentials, *missing_credentials(["CLOUDFLARE_TUNNEL_TOKEN"])]
-    template = None
     if not credentials:
         online_nodes = [node["node"] for node in api_get("/nodes") if node["status"] == "online"]
         problems += [f"Proxmox node {node} is offline." for node in cluster["nodes"] if node not in online_nodes]
         guests = api_get("/cluster/resources?type=vm")
         existing = {guest["vmid"] for guest in guests}
-        template = select_app_template(cluster, guests, online_nodes, api_get)
-        if not template:
-            problems.append(f"No usable app template among {cluster['templates']['app']}. Run workflow 00.")
-        problems += check_templates(cluster, guests, online_nodes)
+        problems += check_templates(cluster, guests, online_nodes, api_get)
         problems += check_machines(cluster, existing)
 
     stop_on(problems)
+    app = select_app_template(cluster, guests, online_nodes, api_get)
+    database = select_database_template(cluster, guests, online_nodes, api_get)
     with args.github_output.open("a", encoding="utf-8") as output:
-        output.write(f"template_vmid={template['vmid']}\ntemplate_node={template['node']}\n")
-    print(f"Ready to provision with template {template['vmid']} on {template['node']}.")
+        output.write(f"template_vmid={app['vmid']}\ntemplate_node={app['node']}\ndatabase_template_node={database['node']}\n")
+    print(f"Ready to provision with templates {app['vmid']} on {app['node']} and {database['vmid']} on {database['node']}.")
 
 
 if __name__ == "__main__":

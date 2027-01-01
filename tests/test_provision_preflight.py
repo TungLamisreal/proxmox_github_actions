@@ -9,6 +9,8 @@ from meowcloud import runner
 from meowcloud.config import load_cluster
 from meowcloud.runner import CREDENTIALS
 
+TEMPLATES = load_cluster()["templates"]
+APP, DATABASE = TEMPLATES["app"], TEMPLATES["database"]
 CONTAINER = "proxmox_virtual_environment_container"
 MACHINE = "proxmox_virtual_environment_vm"
 
@@ -41,11 +43,11 @@ def lab(tmp_path, monkeypatch):
     archives = [{"volid": f"{templates['storage']}:vztmpl/{name}", "size": 1} for name in templates["archives"].values()]
     responses = {
         "/nodes": [{"node": name, "status": "online"} for name in cluster["nodes"]],
-        "/cluster/resources?type=vm": [guest(9100, node="node2", template=1)] + [
-            guest(vmid, "qemu", node, template=1) for node, vmid in templates["database"].items()],
+        "/cluster/resources?type=vm": [guest(APP, node="node2", template=1), guest(DATABASE, "qemu", "node3", template=1)],
         "/nodes/node1/storage/shared-fs/content?content=vztmpl": archives,
-        "/nodes/node2/lxc/9100/config": {
-            "template": 1, "description": "meowcloud-docker-clean-v2\n", "rootfs": "general_pool:base-9100-disk-0"},
+        f"/nodes/node2/lxc/{APP}/config": {
+            "template": 1, "description": f"{templates['app_marker']}\n", "rootfs": f"general_pool:base-{APP}-disk-0"},
+        f"/nodes/node3/qemu/{DATABASE}/config": {"template": 1},
     }
     monkeypatch.setattr(preflight, "api_get", responses.__getitem__)
 
@@ -78,15 +80,15 @@ def lab(tmp_path, monkeypatch):
     return lab
 
 
-def test_empty_cluster_returns_the_selected_template(lab):
-    assert lab.run() == ["template_vmid=9100", "template_node=node2"]
+def test_empty_cluster_returns_where_the_templates_are(lab):
+    assert lab.run() == [f"template_vmid={APP}", "template_node=node2", "database_template_node=node3"]
 
 
 def test_rerun_accepts_machines_recorded_in_the_state(lab):
     lab.guests += [guest(151), guest(271, "qemu")]
     lab.record("platform.tfstate", (MACHINE, 271, False))
     lab.record("app.tfstate", (CONTAINER, 151, False))
-    assert lab.run() == ["template_vmid=9100", "template_node=node2"]
+    assert lab.run() == [f"template_vmid={APP}", "template_node=node2", "database_template_node=node3"]
 
 
 def test_a_running_autoscaler_is_refused(lab, capsys):
@@ -120,23 +122,35 @@ def test_missing_or_empty_archive_is_named(lab, capsys, group):
     assert name in lab.problems(capsys)
 
 
-def test_database_template_must_be_on_its_own_node(lab, capsys):
-    next(item for item in lab.guests if item["vmid"] == 9002)["node"] = "node3"
-    assert "9002" in lab.problems(capsys)
+@pytest.mark.parametrize("vmid, kind", [(APP, "lxc"), (DATABASE, "qemu")])
+def test_template_moved_to_another_node_is_still_used(lab, vmid, kind):
+    moved = next(item for item in lab.guests if item["vmid"] == vmid)
+    lab.api[f"/nodes/node1/{kind}/{vmid}/config"] = lab.api.pop(f"/nodes/{moved['node']}/{kind}/{vmid}/config")
+    moved["node"] = "node1"
+    assert f"{'template_node' if kind == 'lxc' else 'database_template_node'}=node1" in lab.run()
+
+
+@pytest.mark.parametrize("vmid", [APP, DATABASE])
+def test_missing_template_is_named(lab, capsys, vmid):
+    lab.guests[:] = [item for item in lab.guests if item["vmid"] != vmid]
+    assert f"{vmid} is missing or unusable. Run workflow 00." in lab.problems(capsys)
+
+
+def test_unfinished_database_template_is_refused(lab, capsys):
+    del lab.api[f"/nodes/node3/qemu/{DATABASE}/config"]["template"]
+    assert f"Database template {DATABASE}" in lab.problems(capsys)
+
+
+def test_container_with_the_number_of_the_database_template_is_refused(lab, capsys):
+    next(item for item in lab.guests if item["vmid"] == DATABASE)["type"] = "lxc"
+    assert f"Database template {DATABASE}" in lab.problems(capsys)
 
 
 @pytest.mark.parametrize("field, value", [
-    ("template", 0), ("description", "meowcloud-ssh-bootstrap-v1"), ("rootfs", "local:9100")])
+    ("template", 0), ("description", "meowcloud-ssh-bootstrap-v1"), ("rootfs", "local:container")])
 def test_unusable_app_template_is_refused(lab, capsys, field, value):
-    lab.api["/nodes/node2/lxc/9100/config"][field] = value
-    assert "9100" in lab.problems(capsys)
-
-
-def test_next_app_template_is_used_when_the_first_one_is_unusable(lab):
-    lab.guests.append(guest(9101, node="node3", template=1))
-    lab.api["/nodes/node3/lxc/9101/config"] = dict(lab.api["/nodes/node2/lxc/9100/config"])
-    lab.api["/nodes/node2/lxc/9100/config"]["description"] = "unfinished"
-    assert lab.run() == ["template_vmid=9101", "template_node=node3"]
+    lab.api[f"/nodes/node2/lxc/{APP}/config"][field] = value
+    assert f"App template {APP}" in lab.problems(capsys)
 
 
 @pytest.mark.parametrize("vmid", [154, 175])

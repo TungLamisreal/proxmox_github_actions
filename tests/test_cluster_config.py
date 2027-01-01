@@ -43,6 +43,21 @@ def test_overlapping_addresses_are_rejected(tmp_path):
         load_cluster(write(tmp_path, data))
 
 
+@pytest.mark.parametrize("name", ["app", "database", "database_seed", "build_container"])
+def test_a_template_cannot_take_the_number_of_a_machine(tmp_path, name):
+    data = load_cluster()
+    data["templates"][name] = vmid(data, "database", 1)
+    with pytest.raises(ConfigError, match=f"VMID 272 is used by both .*{name}"):
+        load_cluster(write(tmp_path, data))
+
+
+def test_a_build_cannot_overwrite_the_database_seed(tmp_path):
+    data = load_cluster()
+    data["templates"]["database"] = data["templates"]["database_seed"]
+    with pytest.raises(ConfigError, match="is used by both"):
+        load_cluster(write(tmp_path, data))
+
+
 @pytest.mark.parametrize("name", ["vip", "runner"])
 def test_guest_cannot_take_a_reserved_address(tmp_path, name):
     data = load_cluster()
@@ -95,7 +110,8 @@ def test_baseline_above_max_is_rejected(tmp_path):
         load_cluster(write(tmp_path, data))
 
 
-@pytest.mark.parametrize("path", [("nodes",), ("network", "vip"), ("network", "node_addresses"), ("groups", "frontend"), ("groups", "backend", "max"), ("groups", "frontend", "memory_mb")])
+@pytest.mark.parametrize("path", [("nodes",), ("network", "vip"), ("network", "node_addresses"), ("groups", "frontend"), ("groups", "backend", "max"), ("groups", "frontend", "memory_mb"),
+                                  ("templates", "debian"), ("templates", "app_marker"), ("templates", "database_seed")])
 def test_missing_value_is_named(tmp_path, path):
     data = copy.deepcopy(load_cluster())
     parent = data

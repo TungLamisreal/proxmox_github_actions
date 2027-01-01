@@ -15,7 +15,7 @@ def place(cluster, machines, guests):
     online_nodes = [node["node"] for node in api_get("/nodes") if node["status"] == "online"]
     template = select_app_template(cluster, guests, online_nodes, api_get)
     if not template:
-        raise RequestError(f"No usable app template among {cluster['templates']['app']}. Run workflow 00.")
+        raise RequestError(f"App template {cluster['templates']['app']} is missing or unusable. Run workflow 00.")
     nodes = measure_nodes(cluster, guests, online_nodes, api_get)
     return template, choose_nodes(nodes, {machine: pool for machine, (pool, _) in machines.items()}, cluster)
 

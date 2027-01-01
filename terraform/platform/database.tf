@@ -22,8 +22,8 @@ resource "proxmox_virtual_environment_vm" "database" {
   }
 
   clone {
-    node_name = local.cluster.nodes[(count.index + 1) % length(local.cluster.nodes)]
-    vm_id     = local.cluster.templates.database[local.cluster.nodes[(count.index + 1) % length(local.cluster.nodes)]]
+    node_name = var.database_template_node
+    vm_id     = local.cluster.templates.database
     full      = true
   }
 

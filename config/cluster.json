@@ -15,13 +15,18 @@
   },
   "templates": {
     "storage": "shared-fs",
+    "debian": "debian-12-standard_12.12-1_amd64.tar.zst",
     "archives": {
+      "base": "meowcloud-lxc-base-debian12-v2.tar.zst",
       "loadbalancer": "meowcloud-lxc-lb-debian12-v2.tar.zst",
       "observer": "meowcloud-lxc-observer-debian12-v2.tar.zst",
       "tunnel": "meowcloud-lxc-tunnel-debian12-v2.tar.zst"
     },
-    "app": [9100, 9101, 9102],
-    "database": {"node1": 9001, "node2": 9002, "node3": 9003}
+    "app": 9100,
+    "app_marker": "meowcloud-docker-clean-v2",
+    "database": 9001,
+    "database_seed": 9000,
+    "build_container": 997
   },
   "scaling": {
     "target_cpu_percent": 60,

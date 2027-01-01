@@ -4,6 +4,7 @@ from pathlib import Path
 DEFAULT_PATH = Path(__file__).resolve().parents[2] / "config" / "cluster.json"
 FIXED_GROUPS = ("observer", "tunnel", "loadbalancer", "database")
 POOLS = ("backend", "frontend")
+TEMPLATE_VMIDS = ("app", "database", "database_seed", "build_container")
 SCALING_LIMITS = ("target_cpu_percent", "scale_out_cpu_percent", "scale_out_seconds", "scale_in_seconds",
                   "max_new_machines", "node_reserve_mb", "node_max_cpu_percent")
 ETCD_MEMBERS = {"observer": ("observer", 0), "db-01": ("database", 0), "db-02": ("database", 1)}
@@ -59,7 +60,7 @@ def load_cluster(path=DEFAULT_PATH):
 
 
 def _validate(cluster):
-    for section, names in (("ssh", ("guest_key", "pve_key")), ("templates", ("storage", "archives", "app", "database"))):
+    for section, names in (("ssh", ("guest_key", "pve_key")), ("templates", ("storage", "debian", "archives", "app_marker"))):
         for name in names:
             cluster[section][name]
     if not cluster["nodes"]:
@@ -74,6 +75,9 @@ def _validate(cluster):
         raise ConfigError("node_addresses must list exactly the nodes of the cluster")
     for node, node_address in network["node_addresses"].items():
         _claim(addresses, node_address, node, "address")
+
+    for name in TEMPLATE_VMIDS:
+        _claim(vmids, cluster["templates"][name], name, "VMID")
 
     for group in FIXED_GROUPS + POOLS:
         values = cluster["groups"][group]

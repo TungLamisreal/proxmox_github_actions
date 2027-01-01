@@ -22,3 +22,7 @@ variable "ssh_public_key_path" {
   type    = string
   default = null
 }
+
+variable "database_template_node" {
+  type = string
+}
