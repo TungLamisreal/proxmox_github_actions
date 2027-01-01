@@ -103,6 +103,33 @@ jobs:
           mapfile -t inputs < destroy.env
           env "${inputs[@]}" terraform -chdir=terraform/app plan -destroy -input=false -no-color "-var-file=$PWD/capacity.json"
 
+  packer:
+    name: "Packer templates"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      PKR_VAR_proxmox_api_url: https://127.0.0.1:1/api2/json
+      PKR_VAR_proxmox_api_token_id: root@pam!ci
+      PKR_VAR_proxmox_api_token_secret: 00000000-0000-0000-0000-000000000000
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-packer@v3
+        with:
+          version: "1.16.2"
+      - name: Create throwaway keys where cluster.json expects them
+        run: |
+          for key in $(jq -r '.ssh[]' config/cluster.json); do
+            sudo install -d -o "$USER" "$(dirname "$key")"
+            ssh-keygen -q -t ed25519 -N "" -f "$key"
+          done
+      - run: packer fmt -check -diff packer
+      - run: packer init packer/db-kvm.pkr.hcl
+      - name: Validate every file
+        run: |
+          for file in packer/*.pkr.hcl; do
+            packer validate "$file"
+          done
+
   ansible:
     name: "Ansible syntax"
     runs-on: ubuntu-24.04
@@ -172,7 +199,7 @@ jobs:
   summary:
     name: "CI summary"
     if: always()
-    needs: [unit, terraform, terraform-apply, ansible, lint, database-cluster, rolling-release]
+    needs: [unit, terraform, terraform-apply, packer, ansible, lint, database-cluster, rolling-release]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
@@ -182,4 +209,4 @@ jobs:
           RESULTS: ${{ toJSON(needs) }}
         run: >-
           python3 scripts/workflow_summary.py --results "$RESULTS"
-          --required unit terraform terraform-apply ansible lint database-cluster rolling-release
+          --required unit terraform terraform-apply packer ansible lint database-cluster rolling-release

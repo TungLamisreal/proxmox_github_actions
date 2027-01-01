@@ -1,4 +1,4 @@
-name: "00 - Build Golden Images (Packer)"
+name: "00 - Build templates"
 
 on:
   workflow_dispatch:
@@ -7,306 +7,75 @@ concurrency:
   group: meowcloud-iac-state
   cancel-in-progress: false
 
+permissions:
+  contents: read
+
+env:
+  TF_VAR_proxmox_api_url: ${{ secrets.PROXMOX_API_URL }}
+  TF_VAR_proxmox_api_token_id: ${{ secrets.PROXMOX_API_TOKEN_ID }}
+  TF_VAR_proxmox_api_token_secret: ${{ secrets.PROXMOX_API_TOKEN_SECRET }}
+
 jobs:
-  build-images:
-    name: Build LXC & KVM Golden Images
+  check:
+    name: "Check that building is safe"
     runs-on: self-hosted
-    timeout-minutes: 90
-    env:
-      PROXMOX_API_TOKEN_SECRET: ${{ secrets.PROXMOX_API_TOKEN_SECRET }}
-      PKR_VAR_proxmox_token_secret: ${{ secrets.PROXMOX_API_TOKEN_SECRET }}
+    timeout-minutes: 5
     steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+      - run: python3 scripts/build_templates.py check
 
-      - name: "0. Fail-closed preflight: reject stale image IDs"
-        run: |
-          set -euo pipefail
-          SSH_CMD="ssh -o StrictHostKeyChecking=no -i /home/github-runner/.ssh/id_ed25519 root@192.168.150.49"
-          $SSH_CMD "qm config 9000 >/dev/null"
-          resources="$($SSH_CMD 'pvesh get /cluster/resources --type vm --output-format json')"
-          for vmid in 9100 9101 9102 9001 9002 9003 997 998; do
-            if printf '%s\n' "$resources" | jq -e --argjson vmid "$vmid" 'any(.[]; .vmid == $vmid)' >/dev/null; then
-              echo "[STOP] VMID/CTID $vmid still exists. Never reuse or destroy old templates automatically."
-              exit 1
-            fi
-          done
+  archives:
+    name: "Build the container archives"
+    needs: [check]
+    runs-on: self-hosted
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: packer build packer/lxc-archives.pkr.hcl
 
-      - name: Install dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y packer jq
+  app-template:
+    name: "Build the app template"
+    needs: [archives]
+    runs-on: self-hosted
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: packer build packer/lxc-app-template.pkr.hcl
 
-      - name: "1. Build LXC Base Image (-> CephFS Tarball)"
-        working-directory: packer
-        run: |
-          packer init lxc-base.pkr.hcl
-          packer build lxc-base.pkr.hcl
+  database-template:
+    name: "Build the database template"
+    needs: [app-template]
+    runs-on: self-hosted
+    timeout-minutes: 30
+    env:
+      PKR_VAR_proxmox_api_url: ${{ secrets.PROXMOX_API_URL }}
+      PKR_VAR_proxmox_api_token_id: ${{ secrets.PROXMOX_API_TOKEN_ID }}
+      PKR_VAR_proxmox_api_token_secret: ${{ secrets.PROXMOX_API_TOKEN_SECRET }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: packer init packer/db-kvm.pkr.hcl
+      - run: packer build packer/db-kvm.pkr.hcl
 
-      - name: "1b. Build clean LB, Observer, Tunnel tarballs on CephFS"
-        working-directory: packer
-        run: |
-          set -euo pipefail
-          packer init lxc-roles.pkr.hcl
-          packer build lxc-roles.pkr.hcl
+  verify:
+    name: "Verify every template"
+    needs: [database-template]
+    runs-on: self-hosted
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/build_templates.py verify
 
-      - name: "2. Build LXC Docker Image & Replicate HA Templates (9100/9101/9102)"
-        working-directory: packer
-        run: |
-          set -euo pipefail
-          SSH_CMD="ssh -o StrictHostKeyChecking=no -i /home/github-runner/.ssh/id_ed25519 root@192.168.150.49"
-
-          is_valid_template() {
-            local node="$1"
-            local vmid="$2"
-            local cfg
-
-            cfg="$($SSH_CMD "pvesh get /nodes/${node}/lxc/${vmid}/config --output-format json" 2>/dev/null)" || return 1
-
-            printf '%s\n' "$cfg" | jq -e '
-              (.template == 1) and
-              (((.description // "") | sub("[\\r\\n]+$"; "")) == "meowcloud-docker-clean-v2") and
-              (((.rootfs // "") | startswith("general_pool:")))
-            ' >/dev/null
-          }
-
-          node_is_online() {
-            local status
-            status="$(printf '%s\n' "$nodes_json" |
-              jq -r --arg n "$1" '[.[] | select(.node == $n)] | if length == 1 then (.[0].status // "unknown") else "missing" end')"
-            [ "$status" = "online" ]
-          }
-
-          find_node_for_vmid() {
-            printf '%s\n' "$1" | jq -r --arg id "$2" '
-              [.[] | select(.type == "lxc" and ((.vmid | tostring) == $id))] |
-              if length == 0 then ""
-              elif length == 1 then (.[0].node // "")
-              else "DUPLICATE"
-              end
-            '
-          }
-
-          node_is_used() {
-            local item
-            for item in "${USED_NODES[@]}"; do
-              [ "$item" = "$1" ] && return 0
-            done
-            return 1
-          }
-
-          echo "=== [1/4] Kiểm tra template 9100 hiện có ==="
-          resources_json="$($SSH_CMD "pvesh get /cluster/resources --type vm --output-format json")"
-          source_node="$(find_node_for_vmid "$resources_json" 9100)"
-
-          if [ "$source_node" = "DUPLICATE" ]; then
-            echo "ERROR: Phát hiện nhiều bản ghi LXC 9100; dừng để kiểm tra cluster."
-            exit 1
-          fi
-
-          if [ -n "$source_node" ]; then
-            echo "[STOP] VMID 9100 exists on $source_node. Never silently reuse or delete a stale Docker image."
-            echo "Run workflow 02, inspect linked clone dependencies and retire old templates before workflow 00."
-            exit 1
-          fi
-          echo "=== Building clean 9100 from new base ==="
-          ssh-keygen -y -f /home/github-runner/.ssh/id_ed25519 > /home/github-runner/.ssh/id_ed25519.pub
-          packer init lxc-docker.pkr.hcl
-          packer build lxc-docker.pkr.hcl
-
-          resources_json="$($SSH_CMD "pvesh get /cluster/resources --type vm --output-format json")"
-          source_node="$(find_node_for_vmid "$resources_json" 9100)"
-
-          if [ -z "$source_node" ] || [ "$source_node" = "DUPLICATE" ]; then
-            echo "ERROR: Không xác định được duy nhất node nguồn của template 9100."
-            exit 1
-          fi
-
-          nodes_json="$($SSH_CMD "pvesh get /nodes --output-format json")"
-
-          if ! node_is_online "$source_node"; then
-            echo "ERROR: Node chứa template 9100 ($source_node) không online."
-            exit 1
-          fi
-
-          if ! is_valid_template "$source_node" 9100; then
-            echo "ERROR: Template 9100 không hợp lệ sau bước build/kiểm tra."
-            exit 1
-          fi
-
-          echo "Template nguồn: VMID 9100 trên $source_node"
-          USED_NODES=("$source_node")
-
-          echo "=== [3/4] Đảm bảo 9101 và 9102 nằm trên các node khác ==="
-
-          for vmid in 9101 9102; do
-            resources_json="$($SSH_CMD "pvesh get /cluster/resources --type vm --output-format json")"
-
-            match_count="$(printf '%s\n' "$resources_json" |
-              jq -r --arg id "$vmid" '[.[] | select(.type == "lxc" and ((.vmid | tostring) == $id))] | length')"
-
-            if [ "$match_count" -gt 1 ]; then
-              echo "ERROR: Có nhiều bản ghi cho VMID $vmid."
-              exit 1
-            fi
-
-            existing_node="$(find_node_for_vmid "$resources_json" "$vmid")"
-
-            if [ -n "$existing_node" ]; then
-              echo "[STOP] Template $vmid exists on $existing_node. Retire old templates after checking linked clones."
-              exit 1
-            fi
-
-            target_node=""
-            for candidate_node in node1 node2 node3; do
-              if node_is_used "$candidate_node"; then
-                continue
-              fi
-              if node_is_online "$candidate_node"; then
-                target_node="$candidate_node"
-                break
-              fi
-            done
-
-            if [ -z "$target_node" ]; then
-              echo "ERROR: Không còn node online chưa có template để đặt VMID $vmid."
-              echo "Workflow sẽ dừng an toàn; chạy lại sau khi cluster đủ node."
-              exit 1
-            fi
-
-            echo "Tạo full clone: 9100 ($source_node) -> $vmid ($target_node)"
-            echo "Full clone tạo bản disk độc lập, không tạo linked clone phụ thuộc 9100."
-
-            clone_result="$($SSH_CMD "pvesh create /nodes/${source_node}/lxc/9100/clone --newid ${vmid} --target ${target_node} --full 1 --hostname meowcloud-lxc-docker-tpl-${vmid} --description meowcloud-docker-clean-v2")"
-
-            upid="$(printf '%s\n' "$clone_result" |
-              sed -n 's/.*\(UPID:[^[:space:]"]*\).*/\1/p' |
-              head -n 1)"
-
-            if [ -z "$upid" ]; then
-              echo "ERROR: Không nhận được UPID cho tác vụ clone VMID $vmid."
-              printf '%s\n' "$clone_result"
-              exit 1
-            fi
-
-            task_state=""
-            for _ in $(seq 1 180); do
-              task_json="$($SSH_CMD "pvesh get /nodes/${source_node}/tasks/${upid}/status --output-format json" 2>/dev/null || true)"
-              task_state="$(printf '%s\n' "$task_json" | jq -r '.status // empty' 2>/dev/null || true)"
-
-              if [ "$task_state" = "stopped" ]; then
-                task_exit="$(printf '%s\n' "$task_json" | jq -r '.exitstatus // empty')"
-                if [ "$task_exit" != "OK" ]; then
-                  echo "ERROR: Clone VMID $vmid thất bại: $task_exit"
-                  $SSH_CMD "pvesh get /nodes/${source_node}/tasks/${upid}/log --output-format json" || true
-                  exit 1
-                fi
-                break
-              fi
-
-              sleep 2
-            done
-
-            if [ "$task_state" != "stopped" ]; then
-              echo "ERROR: Hết thời gian chờ clone VMID $vmid."
-              echo "Kiểm tra task $upid trên Proxmox trước khi chạy lại."
-              exit 1
-            fi
-
-            echo "Chuyển LXC $vmid thành template..."
-            $SSH_CMD "pvesh create /nodes/${target_node}/lxc/${vmid}/template"
-
-            if ! is_valid_template "$target_node" "$vmid"; then
-              echo "ERROR: Template $vmid trên $target_node chưa vượt qua kiểm chứng."
-              exit 1
-            fi
-
-            USED_NODES+=("$target_node")
-            echo "OK: Template $vmid sẵn sàng trên $target_node."
-          done
-
-          echo "=== [4/4] Kiểm chứng cuối: 3 template, 3 node riêng biệt ==="
-          USED_NODES=()
-
-          for vmid in 9100 9101 9102; do
-            resources_json="$($SSH_CMD "pvesh get /cluster/resources --type vm --output-format json")"
-            node="$(find_node_for_vmid "$resources_json" "$vmid")"
-
-            if [ -z "$node" ] || [ "$node" = "DUPLICATE" ]; then
-              echo "ERROR: Không tìm thấy duy nhất template $vmid."
-              exit 1
-            fi
-
-            if node_is_used "$node"; then
-              echo "ERROR: Template $vmid trùng node $node với template trước."
-              exit 1
-            fi
-
-            if ! node_is_online "$node" || ! is_valid_template "$node" "$vmid"; then
-              echo "ERROR: Template $vmid trên $node không hợp lệ."
-              exit 1
-            fi
-
-            USED_NODES+=("$node")
-            echo "OK: VMID $vmid -> $node"
-          done
-
-          echo "OK: Đã kiểm chứng đủ 9100, 9101, 9102 trên 3 node riêng biệt."
-
-      - name: "3. Build clean KVM Database Templates (9001/9002/9003)"
-        working-directory: packer
-        run: |
-          set -euo pipefail
-          SSH_CMD="ssh -o StrictHostKeyChecking=no -i /home/github-runner/.ssh/id_ed25519 root@192.168.150.49"
-          $SSH_CMD "qm config 9000 >/dev/null" || { echo '[STOP] Missing seed VM 9000'; exit 1; }
-          for vmid in 9001 9002 9003; do
-            if $SSH_CMD "qm config ${vmid} >/dev/null 2>&1"; then
-              echo "[STOP] KVM template $vmid still exists; will NOT delete it implicitly."
-              exit 1
-            fi
-          done
-          packer init db-kvm.pkr.hcl
-          packer validate db-kvm.pkr.hcl
-
-          # Each invocation builds exactly one template; fail immediately if it
-          # fails instead of continuing to the next node and leaving a confusing
-          # mix of successful and failed DB images.
-          for target in node1 node2 node3; do
-            case "$target" in
-              node1) vmid=9001 ;;
-              node2) vmid=9002 ;;
-              node3) vmid=9003 ;;
-            esac
-            echo "=== [DB] Building $target / VMID $vmid ==="
-            packer build -parallel-builds=1 \
-              -only="proxmox-clone.db_${target}" db-kvm.pkr.hcl
-
-            # Before starting the next node, verify the new image really
-            # exists as a stopped QEMU template on its expected PVE node.
-            actual_cfg="$($SSH_CMD "pvesh get /nodes/${target}/qemu/${vmid}/config --output-format json")"
-            printf '%s\n' "$actual_cfg" | jq -e '((.template // 0) | tostring) == "1"' >/dev/null
-            echo "[PASS] $target: DB golden template $vmid"
-          done
-
-      - name: "4. Post-build acceptance: all six golden templates and CephFS archives"
-        run: |
-          set -euo pipefail
-          SSH_CMD="ssh -o BatchMode=yes -i /home/github-runner/.ssh/id_ed25519 root@192.168.150.49"
-          resources="$($SSH_CMD 'pvesh get /cluster/resources --type vm --output-format json')"
-
-          for spec in "9100:lxc:node1" "9101:lxc:node2" "9102:lxc:node3" \
-                      "9001:qemu:node1" "9002:qemu:node2" "9003:qemu:node3"; do
-            IFS=: read -r id kind node <<< "$spec"
-            printf '%s\n' "$resources" | jq -e \
-              --argjson id "$id" --arg kind "$kind" --arg node "$node" \
-              'any(.[]; .vmid == $id and .type == $kind and .node == $node and ((.template // 0) | tostring) == "1")' >/dev/null
-            echo "[PASS] Golden template $id on $node"
-          done
-
-          for role in base lb observer tunnel; do
-            $SSH_CMD "test -s /mnt/pve/shared-fs/template/cache/meowcloud-lxc-${role}-debian12-v2.tar.zst"
-            echo "[PASS] CephFS archive $role"
-          done
-          $SSH_CMD 'qm config 9000 >/dev/null'
-          echo "[PASS] DB seed 9000 preserved"
-          echo "=== WORKFLOW 00 BUILD ACCEPTANCE: PASS ==="
+  summary:
+    name: "Summary"
+    if: always()
+    needs: [check, archives, app-template, database-template, verify]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require every job to succeed
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: >-
+          python3 scripts/workflow_summary.py --results "$RESULTS"
+          --required check archives app-template database-template verify
