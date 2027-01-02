@@ -87,7 +87,7 @@
 | | 14 | Keepalived theo dõi HAProxy | Xong (PR 78); thử trên cụm thật ở L6 |
 | | 14b | Giữ sẵn kết nối: Nginx → backend → database, rồi đo lại CPU của LB | Đã đo trên cụm (PR 79, 80). Thêm máy dưới tải thật đã đạt (PR 81); bớt máy lộ lỗi `04` đợi nhầm kết nối database, đã sửa (PR 82) và chạy tay `04` xanh trên cụm. Còn vòng lặp tự gọi `04` với bản sửa |
 | | 14c | SSH thẳng vào IP riêng của node, tách từ PR 16 | Xong, đã merge PR 83 |
-| | 15 | **Workflow 00**: tạo bộ template mới cạnh bộ cũ | PR 84, `00` xanh trên lab; còn merge, rồi `01`, `03`, `04` |
+| | 15 | **Workflow 00**: tạo bộ template mới cạnh bộ cũ | Xong (PR 84), `00`, `01`, `03`, `04` xanh trên lab |
 | | 16 | Siết quyền truy cập Proxmox → lab L6 | Chưa làm |
 | | 17 | Dọn dẹp và tài liệu | Chưa làm |
 
@@ -1418,7 +1418,7 @@ Workflow `00` cũ vẫn gọi .49 cho tới khi được viết lại ở PR 15.
 
 ### PR 15: Workflow 00
 
-**Trạng thái (2027-01-02):** [PR 84](https://github.com/TungLamisreal/proxmox_github_actions/pull/84), CI xanh. `00` đã xanh trên lab khi chạy từ branch này, xem [Kết quả lab](#kết-quả-lab-của-00). Chưa merge, chưa chạy `01`, `03`, `04` với bộ mới.
+**Trạng thái (2027-01-02):** [PR 84](https://github.com/TungLamisreal/proxmox_github_actions/pull/84), đã merge vào `rebuild`. `00`, `01`, `03`, `04` đều xanh trên lab với bộ mới, xem [Kết quả lab](#kết-quả-lab-của-pr-15). Còn việc clone template mới sang node khác, chờ L6.
 
 | Việc | Kiểm bằng gì | Đã chứng minh |
 |---|---|---|
@@ -1427,7 +1427,7 @@ Workflow `00` cũ vẫn gọi .49 cho tới khi được viết lại ở PR 15.
 | `check` và `verify` nêu đúng thứ thiếu | Unit test với API giả | Có |
 | Grafana sai checksum không để lại file | Chạy `download.sh` với `curl` giả | Có |
 | File Packer hợp lệ | `packer validate`, `packer fmt` trong CI | Có, CI xanh |
-| Đổi tên file nén không thay máy | Terraform plan thật từ state mẫu, kèm một lần bỏ `ignore_changes` để chắc rằng phép thử bắt được lỗi | Có, CI xanh. Trên cụm thật chờ `01` |
+| Đổi tên file nén không thay máy | Terraform plan thật từ state mẫu, kèm một lần bỏ `ignore_changes` để chắc rằng phép thử bắt được lỗi | Có, trong CI và trên cụm thật: `01` không thay máy nào |
 | Packer tạo được bộ template trên cụm thật | Lab, run 53265785613 | Có |
 | Clone database sang node khác | Chỉ lab L6 mới trả lời được | **Chưa** |
 
@@ -1639,7 +1639,7 @@ curl -s -o /dev/null -w '%{http_code}\n' http://192.168.150.100/
 
 Mong đợi: chín số (hai mới, sáu template cũ, máy gốc 9000) và `200`.
 
-#### Kết quả lab của `00`
+#### Kết quả lab của PR 15
 
 [Run 53265785613](https://github.com/TungLamisreal/proxmox_github_actions/actions/runs/53265785613), ngày 2027-01-02, branch của PR 15, commit `e7e608d`. Sáu job xanh ngay lần đầu, mất 19 phút.
 
@@ -1659,7 +1659,13 @@ Mong đợi: chín số (hai mới, sáu template cũ, máy gốc 9000) và `200
 | 2. Điều kiện trước khi chạy | Đạt: vòng lặp tắt, `HEALTH_OK`, không workflow nào chạy, ba số 997, 9110, 9011 còn trống |
 | 3. Trong lúc chạy | Mọi lần hỏi đều thấy web trả 200 và Ceph `HEALTH_OK`; RAM còn ít nhất của một node là 2882 MB |
 | 4. Sau khi chạy | Có 9110 và 9011 ở node1, sáu template cũ và 9000 còn nguyên, 15 máy vẫn chạy, không còn 997 và file tạm |
-| 5, 6. `01`, `03`, `04` | **Chưa chạy**, chờ merge |
+| 5. Merge rồi chạy `01`, [run 53269249483](https://github.com/TungLamisreal/proxmox_github_actions/actions/runs/53269249483) | Xanh, 6 phút. Terraform: tạo 0, xóa 0, sửa tại chỗ 2. 15 máy không máy nào bị thay hay khởi động lại. Web: 416 lần hỏi, không lỗi |
+| 6a. `03` tăng lên 4 backend, [run 53270321142](https://github.com/TungLamisreal/proxmox_github_actions/actions/runs/53270321142) | Xanh, gần 3 phút. Ổ của be-4 là linked clone của 9110, xem bằng `rbd info`. 40 request chia 11, 10, 9, 10 cho bốn backend. API: 211 lần hỏi, không lỗi |
+| 6b. `04` giảm về 3 backend, [run 53271740713](https://github.com/TungLamisreal/proxmox_github_actions/actions/runs/53271740713) | Xanh, 2 phút 30 giây. be-4 và ổ của nó đã xóa, file số máy ghi lại 3 và 3. API: 183 lần hỏi, không lỗi |
+
+Hai chỗ `01` sửa là ballooning của db-01 và db-02 (`balloon: 1536`), từ branch `rebuild-db-ballooning` đã merge trước đó, không liên quan template. Proxmox đang để ở trạng thái chờ, có hiệu lực khi VM tắt hẳn rồi bật lại.
+
+**Chưa chứng minh:** clone từ 9110 và 9011 sang node khác. be-4 được đặt ở node1, cùng node với 9110. L6 dựng lại từ đầu sẽ thử. Bộ template cũ giữ tới khi L6 đạt.
 
 File nén `v3`: base 166 MB, LB 172 MB, tunnel 186 MB, observer 862 MB (bản `v2` là 214 MB, tăng vì có Grafana, Loki, Alloy). Cả bốn khoảng 1,4 GB, gấp đôi ước tính 0,7 GiB ở bảng trên; `shared-fs` còn 61 GB trước khi chạy.
 
