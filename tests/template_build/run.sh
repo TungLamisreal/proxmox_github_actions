@@ -67,5 +67,5 @@ docker start "$template" > /dev/null
 address=$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$template")
 timeout 60 bash -c "until ssh-keyscan -t ed25519 $address 2> /dev/null | grep -q ssh-ed25519; do sleep 1; done"
 ssh -i "$guest_key" -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o "UserKnownHostsFile=$work/known_hosts" "root@$address" \
-  docker image inspect --format '{{index .RepoTags 0}}' meow-backend:latest nginx:alpine
+  docker image inspect meow-backend:latest nginx:alpine > /dev/null
 ok "a machine from the app template creates its own host key and holds the images"
