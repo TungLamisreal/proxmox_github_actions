@@ -17,11 +17,14 @@ fail() {
 serve() {
   if [[ -f $pid_file ]]; then
     sudo kill "$(cat "$pid_file")"
-    timeout 10 bash -c "while (: < /dev/tcp/127.0.0.1/22) 2> /dev/null; do sleep 0.2; done"
+    timeout 10 bash -c "while [[ -f $pid_file ]]; do sleep 0.2; done"
   fi
   sudo /usr/sbin/sshd -f /dev/null -h "$work/$1" -E "$work/sshd.log" -o "PidFile=$pid_file" -o UsePAM=yes \
     -o PermitRootLogin=prohibit-password -o StrictModes=no -o "AuthorizedKeysFile=$guest_key.pub"
-  timeout 10 bash -c "until (: < /dev/tcp/127.0.0.1/22) 2> /dev/null; do sleep 0.2; done"
+  timeout 10 bash -c "until [[ -s $pid_file ]]; do sleep 0.2; done" || {
+    sudo cat "$work/sshd.log"
+    exit 1
+  }
 }
 
 run_ansible() {
@@ -50,18 +53,18 @@ refuse() {
 
 guest_key=$(jq -r .ssh.guest_key config/cluster.json)
 sudo install -d -o "$USER" "$(dirname "$guest_key")" /opt/meowcloud-iac/state
-sudo install -d /run/sshd
 ssh-keygen -q -t ed25519 -N "" -f "$guest_key"
 chmod 600 "$guest_key"
 ssh-keygen -q -t ed25519 -N "" -f "$work/first"
 ssh-keygen -q -t ed25519 -N "" -f "$work/second"
 ssh-keygen -q -t ecdsa -N "" -f "$work/other-type"
 sudo systemctl stop ssh.socket ssh.service 2> /dev/null || true
+sudo install -d /run/sshd
 
 jq '.network.prefix = "127.0.0"' config/cluster.json > "$work/cluster.json"
 mv "$work/cluster.json" config/cluster.json
 python3 scripts/render_inventory.py --baseline --output ansible/inventory.ini
-touch "$work/vault-password"
+echo throwaway > "$work/vault-password"
 export ANSIBLE_CONFIG=$PWD/ansible/ansible.cfg ANSIBLE_VAULT_PASSWORD_FILE=$work/vault-password
 export ANSIBLE_SSH_ARGS="-o ControlMaster=no"
 
