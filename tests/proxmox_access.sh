@@ -51,6 +51,7 @@ bash tests/certificates.sh "$work/certificates"
 for key in $(jq -r '.ssh[]' config/cluster.json); do
   sudo install -d -o "$USER" "$(dirname "$key")"
   ssh-keygen -q -t ed25519 -N "" -f "$key"
+  chmod 600 "$key"
 done
 sudo install -d -m 700 /root/.ssh
 sudo tee -a /root/.ssh/authorized_keys < "$(jq -r .ssh.pve_key config/cluster.json).pub" > /dev/null
