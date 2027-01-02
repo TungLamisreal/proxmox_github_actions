@@ -13,7 +13,7 @@ from fake_proxmox import listen
 
 TOKEN = "PVEAPIToken=ci@pve!ci=00000000-0000-0000-0000-000000000000"
 MACHINE = ["docker", "create", "--privileged", "--cgroupns", "private", "--env", "container=docker", "--tmpfs", "/run", "--tmpfs", "/tmp",
-           "--volume", "/var/lib/docker"]
+           "--volume", "/var/lib/docker", "--volume", "/var/lib/containerd"]
 
 
 def run(*command):
