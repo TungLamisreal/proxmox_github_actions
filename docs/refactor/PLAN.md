@@ -88,9 +88,9 @@
 | | 14b | Giữ sẵn kết nối: Nginx → backend → database, rồi đo lại CPU của LB | Đã đo trên cụm (PR 79, 80). Thêm máy dưới tải thật đã đạt (PR 81); bớt máy lộ lỗi `04` đợi nhầm kết nối database, đã sửa (PR 82) và chạy tay `04` xanh trên cụm. Còn vòng lặp tự gọi `04` với bản sửa |
 | | 14c | SSH thẳng vào IP riêng của node, tách từ PR 16 | Xong, đã merge PR 83 |
 | | 15 | **Workflow 00**: tạo bộ template mới cạnh bộ cũ | Xong (PR 84), `00`, `01`, `03`, `04` xanh trên lab |
-| | 16 | Siết quyền truy cập Proxmox | Đang làm trên branch `rebuild-proxmox-access` |
-| | 16c | Bỏ SSH root vào Proxmox, chỉ dùng API | Code xong trên branch `rebuild-proxmox-without-root`, chờ duyệt push và CI |
-| | 16b | Kiểm tra SSH host key của máy khách → lab L6 | Chưa làm |
+| | 16 | Siết quyền truy cập Proxmox | Xong, đã merge PR 86; token mới thử ở L6 |
+| | 16c | Bỏ SSH root vào Proxmox, chỉ dùng API | Xong, đã merge PR 87; gỡ key ở cuối L6 |
+| | 16b | Kiểm tra SSH host key của máy khách → lab L6 | Đang làm trên branch `rebuild-guest-host-keys` |
 | | 17 | Dọn dẹp và tài liệu | Chưa làm |
 
 PR 1 và 2 đã chi tiết tới từng bước. PR 3–17 chốt phạm vi, interface và test; các bước được viết thêm vào đây và duyệt khi bắt đầu PR đó, vì chúng phụ thuộc kết quả các PR trước.
@@ -1804,6 +1804,75 @@ API tạo 997, kèm guest key ─→ đọc fingerprint SSH trong log tạo máy
 
 **Xong khi:** `git grep` không còn SSH root trong workflow và script, CI xanh, lệnh L6 đã cập nhật. Gỡ key `github-runner@pve` là bước cuối của L6.
 
+### PR 16b: Kiểm tra SSH host key của máy khách
+
+**Lý do:** Ansible và `app_database.py` đang tắt kiểm tra host key, nên máy nào trả lời ở IP của be-4 cũng được coi là be-4 và nhận cấu hình, mật khẩu.
+
+Hai loại key khác nhau: **guest key** là một key chung của CT120 để vào mọi máy, giữ nguyên. **Host key** là key riêng của từng máy để chứng minh nó là ai, PR này bắt đầu kiểm tra.
+
+```
+Terraform sắp tạo be-4 ─→ xóa host key cũ của IP đó
+        ↓
+SSH lần đầu (cùng lượt 01 hoặc 03) ─→ ghi key vào /opt/meowcloud-iac/state/known_hosts
+        ↓
+Các lần sau ─→ key khớp? ─có─→ chạy tiếp
+                    └─không─→ dừng, chưa gửi gì
+```
+
+**Vì sao không lấy key từ Proxmox:** Proxmox ghi fingerprint vào log khi tạo LXC từ archive nhưng không ghi khi clone, nên backend và frontend không có nguồn. Với VM, token cần `VM.GuestAgent.FileRead`, đọc được mọi file trong VM database.
+
+**Thay đổi**
+
+| File | Việc |
+|---|---|
+| `scripts/meowcloud/runner.py` | Nơi duy nhất khai báo file key và tùy chọn SSH |
+| `scripts/meowcloud/inventory.py`, `scripts/app_database.py` | Dùng tùy chọn đó thay cho phần tắt kiểm tra |
+| `ansible/ansible.cfg` | Bật kiểm tra. Inventory khác không có tùy chọn trên thì SSH từ chối máy lạ |
+| `scripts/forget_host_keys.py` | Xóa key cũ của đúng những máy sắp tạo |
+| `scripts/terraform_apply.sh` | Gọi script trên, sau khi plan được duyệt và trước khi apply |
+
+- `StrictHostKeyChecking=accept-new`: máy chưa biết thì ghi lại, key đổi thì từ chối. Máy đã biết mà chỉ đưa key loại khác (ecdsa) cũng bị từ chối, đã thử với SSH client thật.
+- `02` và `04` không cần sửa: key của máy đã xóa nằm lại vô hại, và bị xóa trước lần tạo kế tiếp.
+
+**Xử lý lỗi**
+
+| Job | Thay đổi gì | Lỗi có thể gặp | Phát hiện bằng gì | Phương án | Tự động hay thủ công |
+|---|---|---|---|---|---|
+| Mọi job dùng Ansible hoặc SQL | Không | Key của máy cũ bị đổi | `Host key verification failed`, `app_database.py` nêu tên máy | Fail-closed. Chủ repo kiểm tra máy rồi mới xóa key cũ | Thủ công |
+| `01`, `03` apply | `known_hosts` | File hỏng (ví dụ mất điện khi đang ghi) hoặc không ghi được | Job đỏ trước khi apply | Fail-closed, chưa đổi hạ tầng | Thủ công |
+| `01`, `03` apply | `known_hosts`, máy mới | Apply hỏng sau khi đã xóa key cũ | Terraform báo lỗi | Như bảng lỗi của `terraform-apply`. Lần SSH sau ghi key lại | Tự động |
+| Mọi job | Không | Mất `known_hosts` | Không báo | Mọi máy được ghi lại như lần đầu | Tự động |
+
+**Khi workflow báo `Host key verification failed`,** chủ repo làm tay. Máy do `01`, `03` tạo lại thì không gặp lỗi này. Ví dụ với be-4 (máy 154, `.104`):
+
+1. Xem key thật, trên node đang giữ máy đó. VM database thì dùng `qm guest exec 271 --` thay cho `pct exec 154 --`:
+
+```bash
+pct exec 154 -- ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
+```
+
+2. Xem key mà máy ở IP đó đang đưa ra, trên CT120:
+
+```bash
+ssh-keyscan -t ed25519 192.168.150.104 2>/dev/null | ssh-keygen -lf -
+```
+
+3. Hai fingerprint giống nhau thì xóa key cũ trên CT120 rồi chạy lại workflow. **Khác nhau thì dừng,** không xóa key: máy khác đang dùng IP đó, tìm máy trùng IP trước.
+
+```bash
+ssh-keygen -R 192.168.150.104 -f /opt/meowcloud-iac/state/known_hosts
+```
+
+**Giới hạn**
+
+- Lần SSH đầu tiên phải tin. Mạng `192.168.150.0/24` là mạng ảo VMnet3 trong laptop, và `ipfilter` chặn máy khách lấy IP của máy khác, nên chỉ còn laptop, pfSense và ba node làm được việc đó.
+- Các máy đang chạy được ghi key ở lần SSH đầu sau khi merge. L6 dựng lại tất cả.
+- Chưa chứng minh: VM database không đổi host key sau lần SSH đầu. Cloud-init có thể sinh lại key khi cấu hình cloud-init của VM thay đổi. L6 kiểm tra bằng cách khởi động lại.
+
+**Cách thử:** unit test cho việc xóa đúng key và cho thông báo lỗi. CI chạy Ansible và `app_database.py` với SSH server thật: máy mới, key đổi, key loại khác, máy được tạo lại. CI chạy action `terraform-apply` và xem nó chỉ xóa key của máy sắp tạo.
+
+**Xong khi:** `git grep StrictHostKeyChecking=no` không còn kết quả ngoài `docs/`, CI xanh, L6 có bước kiểm tra key.
+
 ### PR 17: Dọn dẹp và tài liệu
 
 **File:** các ứng viên xóa trong DESIGN.md, playbook cũ chỉ còn gọi role, `README.md` (tiếng Anh), `docs/`.
@@ -1934,7 +2003,7 @@ Hoàn tác cả bước: `pveum user delete meowcloud@pve` rồi `pveum role del
 
 **4. Thử token trên máy tạm.** `tests/proxmox_token` tạo một LXC 998 từ 9110 bằng chính module mà `03` dùng, và một VM 999 từ 9011 không bật. Cả hai nằm ở node2 còn template ở node1, nên bước này cũng thử clone sang node khác. LXC dùng IP của be-5 (`.105`): cần đang có tối đa 4 backend và vòng lặp đang tắt.
 
-Trên CT120. Branch `rebuild-proxmox-access` phải đã được push; merge rồi thì thay bằng `rebuild`.
+Trên CT120. Dùng branch `rebuild`, PR 16 đã merge.
 
 ```bash
 systemctl is-active meowcloud-autoscaler
@@ -1945,7 +2014,7 @@ Mong đợi: `inactive`, `HEALTH_OK`, không có dòng `"vmid"`. **Dừng nếu*
 
 ```bash
 cd "$(mktemp -d)"
-git clone --depth 1 --branch rebuild-proxmox-access https://github.com/TungLamisreal/proxmox_github_actions.git .
+git clone --depth 1 --branch rebuild https://github.com/TungLamisreal/proxmox_github_actions.git .
 cd tests/proxmox_token
 export TF_VAR_proxmox_host=192.168.150.10 TF_VAR_proxmox_api_token_id='meowcloud@pve!workflows'
 read -rsp 'Token: ' TF_VAR_proxmox_api_token_secret; export TF_VAR_proxmox_api_token_secret
@@ -2066,6 +2135,14 @@ node 10 'pct destroy 9110 && qm destroy 9011'
 Proxmox tự từ chối nếu còn máy là linked clone của template. Không xóa 9000–9003, 9100–9102 và file `v2`.
 
 `00` đỏ mà cần lab ngay: đưa số cũ trở lại `cluster.json` rồi chạy `01`.
+
+Host key của máy khách, trên CT120. Sau bước d phải ra 14, đúng bằng số máy:
+
+```bash
+ssh-keygen -l -f /opt/meowcloud-iac/state/known_hosts | wc -l
+```
+
+Sau bước e, khởi động lại VM đang là replica trên web Proxmox, rồi chạy `06-db-streaming-replication.yml --ref rebuild -f mode=health`: phải xanh. **Dừng nếu** báo `Host key verification failed`: cloud-init đã sinh lại key, gửi log để sửa.
 
 **3. Vòng lặp tự gọi `03` và `04`**
 

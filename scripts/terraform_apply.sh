@@ -40,6 +40,7 @@ tf plan "${plan_arguments[@]}" "-out=$work/plan"
 tf show -json "$work/plan" > "$work/plan.json"
 python3 scripts/plan_gate.py --plan-json "$work/plan.json" --policy "$POLICY" \
   --expected-vmids "$EXPECTED_VMIDS" --created-file "$work/created.json"
+python3 scripts/forget_host_keys.py --created-file "$work/created.json"
 
 list_state > "$work/before"
 echo "attempted=true" >> "$GITHUB_OUTPUT"

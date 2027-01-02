@@ -5,7 +5,7 @@ import secrets
 import subprocess
 
 from meowcloud.config import address, load_cluster
-from meowcloud.runner import STATE_DIRECTORY
+from meowcloud.runner import HOST_KEY_OPTIONS, KNOWN_HOSTS, STATE_DIRECTORY
 from meowcloud.state import StateError, read_json, write_json_atomic
 
 DATABASE = "meowcloud_demo"
@@ -21,12 +21,14 @@ def run_sql(cluster, host, sql):
     try:
         result = subprocess.run(
             ["ssh", "-T", "-i", cluster["ssh"]["guest_key"], "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes",
-             "-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
-             f"root@{host}", PSQL],
+             "-o", "ConnectTimeout=10", *HOST_KEY_OPTIONS, f"root@{host}", PSQL],
             input=sql, capture_output=True, text=True, timeout=60, check=False,
         )
     except subprocess.TimeoutExpired:
         raise DatabaseError(f"PostgreSQL on {host} did not answer in time.") from None
+    if result.returncode == 255:
+        raise DatabaseError(f"SSH to {host} failed. If its host key changed, find out why before you remove the old key: "
+                            f"ssh-keygen -R {host} -f {KNOWN_HOSTS.as_posix()}")
     if result.returncode:
         raise DatabaseError(f"The SQL command failed on {host} (rc={result.returncode}). Run workflow 06 in diagnose mode.")
     return result.stdout.strip()

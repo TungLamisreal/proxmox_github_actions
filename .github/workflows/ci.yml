@@ -70,6 +70,9 @@ jobs:
           sudo install -d -o "$USER" /opt/meowcloud-iac/state
           ssh-keygen -q -t ed25519 -N "" -f /tmp/ci-key
           echo '{"backend_count": 4, "frontend_count": 3}' > capacity.json
+          for host in 192.168.150.61 192.168.150.101; do
+            echo "$host $(cut -d' ' -f1,2 /tmp/ci-key.pub)" >> /opt/meowcloud-iac/state/known_hosts
+          done
       - name: Request one machine while the plan creates seven
         id: rejected
         continue-on-error: true
@@ -95,6 +98,8 @@ jobs:
           echo "interrupted: $INTERRUPTED"
           test "$REJECTED" = "failure false false"
           test "$INTERRUPTED" = "failure true false"
+      - name: Require only the host keys of the planned machines to be forgotten
+        run: test "$(cut -d' ' -f1 /opt/meowcloud-iac/state/known_hosts)" = 192.168.150.101
       - name: Rename the archives below running containers
         run: python3 tests/terraform_archive_change.py
       - name: Plan a destroy with the inputs of workflow 02
@@ -163,7 +168,7 @@ jobs:
           terraform -chdir=tests/proxmox_token validate -no-color
 
   ansible:
-    name: "Ansible syntax"
+    name: "Ansible syntax and guest host keys"
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -176,6 +181,7 @@ jobs:
       - run: python -m pip install -r requirements-dev.txt
       - run: ansible-galaxy collection install --no-deps -r ansible/requirements.yml
       - run: bash scripts/check_playbooks.sh
+      - run: bash tests/guest_host_keys.sh
 
   lint:
     name: "Workflow and shell lint"
