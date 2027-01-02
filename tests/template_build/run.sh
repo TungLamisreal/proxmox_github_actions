@@ -29,6 +29,7 @@ mv "$work/cluster.json" config/cluster.json
 guest_key=$(jq -r .ssh.guest_key config/cluster.json)
 sudo install -d -o "$USER" "$(dirname "$guest_key")"
 ssh-keygen -q -t ed25519 -N "" -f "$guest_key"
+chmod 600 "$guest_key"
 mkdir "$work/certificates" "$work/archives"
 bash tests/certificates.sh "$work/certificates"
 

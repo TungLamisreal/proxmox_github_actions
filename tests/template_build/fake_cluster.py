@@ -5,6 +5,7 @@ from http.server import BaseHTTPRequestHandler
 import json
 from pathlib import Path
 import subprocess
+import tarfile
 import tempfile
 import urllib.parse
 
@@ -17,6 +18,11 @@ MACHINE = ["docker", "create", "--privileged", "--cgroupns", "private", "--env",
 
 def run(*command):
     return subprocess.run(command, check=True, stdout=subprocess.PIPE, text=True).stdout.strip()
+
+
+def as_root(member):
+    member.uid = member.gid = 0
+    return member
 
 
 class Cluster:
@@ -35,20 +41,25 @@ class Cluster:
         archive = self.archives / values["ostemplate"].split("vztmpl/")[1]
         run("bash", "-o", "pipefail", "-c", f"zstd -dc {archive} | docker import - template-{vmid}")
         run(*MACHINE, "--name", f"ct-{vmid}", f"template-{vmid}", "/sbin/init")
-        log = []
+        log, files = [], {}
         with tempfile.TemporaryDirectory() as directory:
             for kind in ("rsa", "ecdsa", "ed25519"):
                 key = Path(directory) / f"ssh_host_{kind}_key"
                 run("ssh-keygen", "-q", "-t", kind, "-N", "", "-C", f"root@CT{vmid}", "-f", str(key))
                 fingerprint = run("ssh-keygen", "-l", "-f", str(key)).split()[1]
                 log += [f"Creating SSH host key '{key.name}' - this may take some time ...", f"done: {fingerprint} root@CT{vmid}"]
-                run("docker", "cp", str(key), f"ct-{vmid}:/etc/ssh/")
-                run("docker", "cp", f"{key}.pub", f"ct-{vmid}:/etc/ssh/")
+                files |= {f"etc/ssh/{path.name}": path for path in (key, key.with_suffix(".pub"))}
             ssh = Path(directory) / ".ssh"
             ssh.mkdir(0o700)
             (ssh / "authorized_keys").write_text(f"# --- BEGIN PVE ---\n{values['ssh-public-keys']}\n# --- END PVE ---\n")
             (ssh / "authorized_keys").chmod(0o600)
-            run("docker", "cp", str(ssh), f"ct-{vmid}:/root/")
+            files["root/.ssh"] = ssh
+            package = Path(directory) / "files.tar"
+            with tarfile.open(package, "w") as output:
+                for name, path in files.items():
+                    output.add(path, name, filter=as_root)
+            with package.open("rb") as content:
+                subprocess.run(["docker", "cp", "-", f"ct-{vmid}:/"], stdin=content, check=True)
         self.machines[vmid] = {"hostname": f"CT{vmid}"}
         return self.task("vzcreate", log)
 
