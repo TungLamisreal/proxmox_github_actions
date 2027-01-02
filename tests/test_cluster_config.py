@@ -51,6 +51,36 @@ def test_guest_cannot_take_a_reserved_address(tmp_path, name):
         load_cluster(write(tmp_path, data))
 
 
+def test_every_node_has_its_own_address():
+    cluster = load_cluster()
+    assert cluster["network"]["node_addresses"] == {
+        "node1": "192.168.150.10", "node2": "192.168.150.11", "node3": "192.168.150.12"}
+
+
+@pytest.mark.parametrize("name", ["node1", "pve_api"])
+def test_a_node_cannot_share_an_address(tmp_path, name):
+    data = load_cluster()
+    addresses = data["network"]["node_addresses"]
+    addresses["node2"] = addresses.get(name) or data["network"][name]
+    with pytest.raises(ConfigError, match=f"{addresses['node2']} is used by both {name} and node2"):
+        load_cluster(write(tmp_path, data))
+
+
+def test_a_guest_cannot_take_the_address_of_a_node(tmp_path):
+    data = load_cluster()
+    data["groups"]["observer"]["first_host"] = 12
+    with pytest.raises(ConfigError, match="192.168.150.12 is used by both node3 and observer"):
+        load_cluster(write(tmp_path, data))
+
+
+@pytest.mark.parametrize("nodes", [["node1", "node2"], ["node1", "node2", "node3", "node4"]])
+def test_nodes_and_their_addresses_must_match(tmp_path, nodes):
+    data = load_cluster()
+    data["nodes"] = nodes
+    with pytest.raises(ConfigError, match="node_addresses"):
+        load_cluster(write(tmp_path, data))
+
+
 def test_address_beyond_the_subnet_is_rejected(tmp_path):
     data = load_cluster()
     data["groups"]["frontend"]["first_host"] = 251
@@ -65,7 +95,7 @@ def test_baseline_above_max_is_rejected(tmp_path):
         load_cluster(write(tmp_path, data))
 
 
-@pytest.mark.parametrize("path", [("nodes",), ("network", "vip"), ("groups", "frontend"), ("groups", "backend", "max"), ("groups", "frontend", "memory_mb")])
+@pytest.mark.parametrize("path", [("nodes",), ("network", "vip"), ("network", "node_addresses"), ("groups", "frontend"), ("groups", "backend", "max"), ("groups", "frontend", "memory_mb")])
 def test_missing_value_is_named(tmp_path, path):
     data = copy.deepcopy(load_cluster())
     parent = data
