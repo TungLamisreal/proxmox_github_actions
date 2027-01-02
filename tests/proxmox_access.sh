@@ -47,6 +47,7 @@ bash tests/certificates.sh "$work/certificates"
 for key in $(jq -r '.ssh[]' config/cluster.json); do
   sudo install -d -o "$USER" "$(dirname "$key")"
   ssh-keygen -q -t ed25519 -N "" -f "$key"
+  chmod 600 "$key"
 done
 sudo install -d -o "$USER" /opt/meowcloud-iac/state
 

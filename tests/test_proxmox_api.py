@@ -2,6 +2,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import threading
+import urllib.request
 
 import pytest
 
@@ -31,6 +32,7 @@ def node(certificates, tmp_path, monkeypatch):
         servers.append(server)
         monkeypatch.setattr(proxmox, "API_PORT", server.server_port)
 
+    monkeypatch.setattr(urllib.request, "_opener", None)
     monkeypatch.setenv("SSL_CERT_FILE", str(certificates / "trusted-ca.pem"))
     monkeypatch.setenv("PROXMOX_HOST", "127.0.0.1")
     monkeypatch.setenv("TF_VAR_proxmox_api_token_id", "ci@pve!ci")
