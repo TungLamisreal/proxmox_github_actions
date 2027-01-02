@@ -131,6 +131,27 @@ jobs:
             packer validate "$file"
           done
 
+  proxmox-access:
+    name: "Access to Proxmox"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      TF_VAR_proxmox_api_token_id: ci@pve!ci
+      TF_VAR_proxmox_api_token_secret: 00000000-0000-0000-0000-000000000000
+      TF_VAR_database_template_node: node1
+      PKR_VAR_proxmox_api_token_id: ci@pve!ci
+      PKR_VAR_proxmox_api_token_secret: 00000000-0000-0000-0000-000000000000
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.16.6"
+          terraform_wrapper: false
+      - uses: hashicorp/setup-packer@v3
+        with:
+          version: "1.16.2"
+      - run: bash tests/proxmox_access.sh
+
   ansible:
     name: "Ansible syntax"
     runs-on: ubuntu-24.04
@@ -200,7 +221,7 @@ jobs:
   summary:
     name: "CI summary"
     if: always()
-    needs: [unit, terraform, terraform-apply, packer, ansible, lint, database-cluster, rolling-release]
+    needs: [unit, terraform, terraform-apply, packer, proxmox-access, ansible, lint, database-cluster, rolling-release]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
@@ -210,4 +231,4 @@ jobs:
           RESULTS: ${{ toJSON(needs) }}
         run: >-
           python3 scripts/workflow_summary.py --results "$RESULTS"
-          --required unit terraform terraform-apply packer ansible lint database-cluster rolling-release
+          --required unit terraform terraform-apply packer proxmox-access ansible lint database-cluster rolling-release

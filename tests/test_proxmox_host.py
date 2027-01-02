@@ -1,3 +1,4 @@
+import io
 import json
 import shutil
 import subprocess
@@ -21,6 +22,7 @@ def ssh(monkeypatch):
 
     monkeypatch.setenv("PROXMOX_HOST", "192.168.150.12")
     monkeypatch.setattr(proxmox.subprocess, "run", run)
+    monkeypatch.setattr(proxmox.urllib.request, "urlopen", lambda *_, **__: io.BytesIO())
     return calls, answer
 
 

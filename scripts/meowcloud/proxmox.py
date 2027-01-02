@@ -1,14 +1,15 @@
+import http.client
 import json
 import os
 from pathlib import Path
 import shlex
-import ssl
 import subprocess
 import urllib.request
 
 from meowcloud.config import load_cluster
 
 APP_TEMPLATE_STORAGE = "general_pool:"
+API_PORT = 8006
 KNOWN_HOSTS = Path(__file__).resolve().parents[2] / "config" / "known_hosts"
 
 
@@ -40,6 +41,10 @@ def run_on_host(*arguments, host=None):
 
 
 def check_node(host):
+    try:
+        urllib.request.urlopen(f"https://{host}:{API_PORT}/", timeout=5).close()
+    except (OSError, http.client.HTTPException) as error:
+        raise ProxmoxError(f"its web service on port {API_PORT} failed: {getattr(error, 'reason', error)}") from None
     output = run_on_host("pvesh", "get", "/cluster/status", "--output-format", "json", host=host)
     try:
         quorate = any(row.get("type") == "cluster" and row.get("quorate") == 1 for row in json.loads(output))
@@ -51,11 +56,11 @@ def check_node(host):
 
 def api_get(path):
     request = urllib.request.Request(
-        f"https://{selected_host()}:8006/api2/json{path}",
+        f"https://{selected_host()}:{API_PORT}/api2/json{path}",
         headers={"Authorization": "PVEAPIToken={}={}".format(
             os.environ["TF_VAR_proxmox_api_token_id"], os.environ["TF_VAR_proxmox_api_token_secret"])},
     )
-    with urllib.request.urlopen(request, context=ssl._create_unverified_context(), timeout=12) as response:
+    with urllib.request.urlopen(request, timeout=12) as response:
         return json.load(response)["data"]
 
 
