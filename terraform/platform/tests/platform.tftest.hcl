@@ -3,6 +3,7 @@ mock_provider "proxmox" {}
 variables {
   proxmox_api_token_secret = "test"
   ssh_public_key_path      = "tests/fixtures/public_key.txt"
+  database_template_node   = "node1"
 }
 
 run "guests_keep_their_identity" {
@@ -101,8 +102,11 @@ run "databases_keep_their_disks_and_ssh_key" {
   }
 
   assert {
-    condition     = proxmox_virtual_environment_vm.database[*].clone[0].vm_id == [9002, 9003]
-    error_message = "Each database must clone the template on its own node"
+    condition = alltrue([
+      for guest in proxmox_virtual_environment_vm.database :
+      guest.clone[0].vm_id == local.cluster.templates.database && guest.clone[0].node_name == "node1" && guest.node_name != "node1"
+    ])
+    error_message = "Every database must be a clone of the template on the node that holds it"
   }
 
   assert {

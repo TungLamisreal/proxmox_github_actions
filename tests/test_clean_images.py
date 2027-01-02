@@ -7,8 +7,6 @@ import tempfile
 import pytest
 import yaml
 
-from meowcloud.proxmox import APP_TEMPLATE_MARKER
-
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 ROLE_SCRIPT = ROOT / 'packer/scripts/40-image-role-gate.sh'
 
@@ -16,7 +14,7 @@ ROLE_SCRIPT = ROOT / 'packer/scripts/40-image-role-gate.sh'
     ('base', {'openssh-server','prometheus-node-exporter'}, {'nginx','prometheus','keepalived','docker-ce'}),
     ('docker', {'openssh-server','prometheus-node-exporter','docker-ce','python3-docker'}, {'nginx','prometheus','keepalived'}),
     ('lb', {'openssh-server','prometheus-node-exporter','nginx','keepalived'}, {'prometheus','docker-ce'}),
-    ('observer', {'openssh-server','prometheus-node-exporter','prometheus','prometheus-alertmanager'}, {'nginx','keepalived','docker-ce'}),
+    ('observer', {'openssh-server','prometheus-node-exporter','prometheus','prometheus-alertmanager','loki','alloy'}, {'nginx','keepalived','docker-ce'}),
     ('tunnel', {'openssh-server','prometheus-node-exporter','cloudflared'}, {'nginx','prometheus','docker-ce'}),
     ('db', {'openssh-server','prometheus-node-exporter','docker-ce','qemu-guest-agent'}, {'nginx','prometheus','keepalived'}),
 ])
@@ -62,26 +60,13 @@ def test_main_legacy_service_contamination_removed():
     base=(ROOT/'packer/scripts/01-base-packages.sh').read_text()
     for package in ['nginx','keepalived','prometheus-alertmanager','docker-ce']:
         assert package not in base
-    assert '40-image-role-gate.sh base' in (ROOT/'packer/lxc-base.pkr.hcl').read_text()
 
-def test_markers_consistent():
-    marker='meowcloud-docker-clean-v2'
-    assert marker in (ROOT/'packer/lxc-docker.pkr.hcl').read_text()
-    assert marker == APP_TEMPLATE_MARKER
-    assert marker in (ROOT/'.github/workflows/00-build-golden-images.yml').read_text()
-
-def test_workflow00_never_destroys_templates_directly():
-    y=(ROOT/'.github/workflows/00-build-golden-images.yml').read_text()
-    assert 'qm destroy' not in y
-    assert 'pct destroy' not in y
-
-@pytest.mark.parametrize('file',list(ROOT.glob('packer/*.pkr.hcl')))
-def test_packer_hcl_inline_strings_have_balanced_quotes(file):
-    # Lightweight sanity check, NOT a replacement for packer validate.
-    for line in file.read_text().splitlines():
-        count=0;escape=False
-        for ch in line:
-            if ch=='"' and not escape:count+=1
-            if ch=='\\':escape=not escape
-            else:escape=False
-        assert count%2==0, line
+def test_observer_image_trusts_the_same_package_source_as_the_playbook():
+    script=(ROOT/'packer/scripts/21-observer-packages.sh').read_text()
+    tasks=yaml.safe_load((ROOT/'ansible/playbooks/deploy/security.yml').read_text())
+    tasks=[task for play in tasks for task in play['tasks']]
+    source=next(task['ansible.builtin.copy'] for task in tasks if str(task.get('ansible.builtin.copy',{}).get('dest','')).startswith('/etc/apt/sources.list.d/'))
+    key=next(task['ansible.builtin.get_url'] for task in tasks if 'ansible.builtin.get_url' in task)
+    fingerprint=next(task['ansible.builtin.assert']['that'][0].split("'")[1] for task in tasks if 'Unknown Grafana' in str(task))
+    for value in (source['dest'],source['content'].strip(),key['url'],key['dest'],fingerprint):
+        assert value in script

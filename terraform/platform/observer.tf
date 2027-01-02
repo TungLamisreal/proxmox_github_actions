@@ -41,7 +41,7 @@ resource "proxmox_virtual_environment_container" "observer" {
   }
 
   lifecycle {
-    ignore_changes = [node_name]
+    ignore_changes = [node_name, operating_system[0].template_file_id]
   }
 }
 

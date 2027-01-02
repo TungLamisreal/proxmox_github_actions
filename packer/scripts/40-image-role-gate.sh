@@ -8,7 +8,7 @@ case "$role" in
  base) forbidden=(nginx keepalived prometheus prometheus-alertmanager docker-ce cloudflared) ;;
  docker) required+=(docker-ce python3-docker); forbidden=(nginx keepalived prometheus prometheus-alertmanager cloudflared) ;;
  lb) required+=(nginx keepalived); forbidden=(prometheus prometheus-alertmanager docker-ce cloudflared) ;;
- observer) required+=(prometheus prometheus-alertmanager); forbidden=(nginx keepalived docker-ce cloudflared) ;;
+ observer) required+=(prometheus prometheus-alertmanager loki alloy); forbidden=(nginx keepalived docker-ce cloudflared) ;;
  tunnel) required+=(cloudflared); forbidden=(nginx keepalived prometheus prometheus-alertmanager docker-ce) ;;
  db) required+=(docker-ce qemu-guest-agent); forbidden=(nginx keepalived prometheus prometheus-alertmanager cloudflared) ;;
  *) echo "Unknown role: $role" >&2; exit 2 ;;

@@ -32,6 +32,13 @@ def test_provisioning_can_never_delete_machines():
     assert [terraform_step(job)["root"] for job in ("platform", "app")] == ["platform", "app"]
 
 
+def test_machines_are_cloned_from_where_the_preflight_found_the_templates():
+    outputs = JOBS["preflight"]["outputs"]
+    used = {**JOBS["platform"]["env"], **JOBS["app"]["env"]}
+    assert used == {f"TF_VAR_{name}": f"${{{{ needs.preflight.outputs.{name} }}}}" for name in outputs}
+    assert all(value == f"${{{{ steps.check.outputs.{name} }}}}" for name, value in outputs.items())
+
+
 def test_summary_requires_every_job_except_the_optional_one():
     others = [job for job in JOBS if job != "summary"]
     command = JOBS["summary"]["steps"][-1]["run"]

@@ -45,7 +45,7 @@ Hệ quả: GitHub Actions Ubuntu là nơi kiểm chứng chính, không phải 
 ```
 Prometheus → Alertmanager (CT121) → webhook :5000 (CT120) → dispatch 03 / 04
 
-00 Packer → template 9100-9102, 9001-9003
+00 Packer → một template app, một template database, bốn file nén
 01 Terraform + Ansible ─┬─ ghi terraform.tfstate, autoscale.tfvars.json, inventory.ini
                         └─ ghi app-release.json, meowcrud.json
 06 bootstrap-ha ── đọc inventory.ini ── ghi meowcrud.json (db_host = VIP), etcd PKI
@@ -132,7 +132,7 @@ Hiện một key trên CT120 vào được root của cả máy ảo lẫn Proxm
 
 | Key trên CT120 | Mở được | Ghi chú |
 |---|---|---|
-| `id_ed25519` (key hiện có) | Máy ảo | Giữ nguyên, vì public key đã nằm trong template 9100–9102 |
+| `id_ed25519` (key hiện có) | Máy ảo | Giữ nguyên, vì public key đã nằm trong template app |
 | `id_ed25519_pve` (key mới) | Proxmox host | Chỉ nhận từ `192.168.150.20`; không đưa lên GitHub secret |
 
 - Key cũ được gỡ khỏi Proxmox ở PR 16, khi mọi workflow đã dùng key mới.
@@ -184,7 +184,7 @@ README.md
               └── lỗi sau apply ──→ cleanup ─┘
 04: check → drain → delete → clean → summary
             └──────┴─ lỗi khi chưa xóa gì → restore ─┘
-00: build → verify-templates → summary
+00: check → archives → app-template → database-template → verify → summary
 
 CT120, mỗi 15 giây: autoscaler.py → đứng yên, hoặc gọi 03 / 04
 ```
@@ -239,4 +239,4 @@ Sau 01, `/` là trang mặc định của Nginx. Giao diện MeowCloud chỉ có
 | Vòng lặp autoscale, đo và quyết định | Không | Prometheus, GitHub, token hoặc file số máy lỗi; không máy nào trả số liệu | Lỗi khi đọc từng nguồn | Fail-closed: đứng yên, ghi lý do vào log; 15 giây sau hỏi lại | Tự động |
 | Vòng lặp autoscale, gọi workflow | Tạo một run `03` hoặc `04` | GitHub từ chối hoặc không trả lời | Mã HTTP | Nghỉ 60 giây rồi đo lại từ đầu, không gửi lại mù quáng: run có thể đã được tạo | Tự động |
 | Vòng lặp autoscale, workflow hỏng lặp lại | Không | 2 lần xong gần nhất của `03` (hoặc `04`) không xanh | Hỏi lịch sử run | Fail-closed: khóa đúng workflow đó | Thủ công: một lần chạy tay xanh |
-| 00 build | Template Proxmox | Packer lỗi | Exit code, marker template | Fail-closed, không xóa template đang dùng | Thủ công |
+| 00 build | Máy tạm, file nén, template mới | Cài đặt lỗi, bị hủy | Exit code, kiểm tra vai trò, `verify` | Bù trừ: xóa máy do lần này tạo. Số đã có máy thì fail-closed | Tự động; bị hủy thì thủ công |

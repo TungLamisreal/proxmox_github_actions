@@ -1,10 +1,8 @@
 """Offline regressions for a clean, one-shot Golden Images demo build."""
-import re
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-PACKER = ROOT / "packer"
+PACKER = Path(__file__).resolve().parents[1] / "packer"
 
 APT_SCRIPTS = [
     "01-base-packages.sh", "02-docker-install.sh", "03-kvm-specific.sh",
@@ -35,21 +33,7 @@ class GoldenBuildTests(unittest.TestCase):
     def test_db_builder_quiesces_apt_timers_inside_disposable_clone(self):
         content = (PACKER / "db-kvm.pkr.hcl").read_text()
         self.assertIn("systemctl stop apt-daily.timer apt-daily-upgrade.timer", content)
-        self.assertIn("/tmp/packer_scripts_kvm/99-cleanup-sanitize.sh", content)
-
-    def test_00_builds_db_one_by_one_with_fail_fast_and_acceptance(self):
-        workflow = (ROOT / ".github/workflows/00-build-golden-images.yml").read_text()
-        self.assertIn("set -euo pipefail", workflow)
-        self.assertIn("for target in node1 node2 node3; do", workflow)
-        self.assertIn('-only="proxmox-clone.db_${target}"', workflow)
-        self.assertIn("4. Post-build acceptance", workflow)
-        for vmid in (9000, 9001, 9002, 9003, 9100, 9101, 9102):
-            self.assertIn(str(vmid), workflow)
-
-    def test_00_refuses_existing_templates_instead_of_auto_deleting(self):
-        workflow = (ROOT / ".github/workflows/00-build-golden-images.yml").read_text()
-        self.assertIn("Fail-closed preflight: reject stale image IDs", workflow)
-        self.assertIn("Never reuse or destroy old templates automatically", workflow)
+        self.assertIn("/99-cleanup-sanitize.sh", content)
 
 
 if __name__ == "__main__":

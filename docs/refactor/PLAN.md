@@ -86,8 +86,8 @@
 | Hoàn thiện | Lab | Đổi card mạng cả ba node sang `vmxnet3`, bỏ USB (không có code) | Xong, đã thử tải |
 | | 14 | Keepalived theo dõi HAProxy | Xong (PR 78); thử trên cụm thật ở L6 |
 | | 14b | Giữ sẵn kết nối: Nginx → backend → database, rồi đo lại CPU của LB | Đã đo trên cụm (PR 79, 80). Thêm máy dưới tải thật đã đạt (PR 81); bớt máy lộ lỗi `04` đợi nhầm kết nối database, đã sửa (PR 82) và chạy tay `04` xanh trên cụm. Còn vòng lặp tự gọi `04` với bản sửa |
-| | 14c | SSH thẳng vào IP riêng của node, tách từ PR 16 | Code xong, chờ CI |
-| | 15 | **Workflow 00**: tạo bộ template mới cạnh bộ cũ | Thiết kế đã duyệt, làm sau PR 14c |
+| | 14c | SSH thẳng vào IP riêng của node, tách từ PR 16 | Xong, đã merge PR 83 |
+| | 15 | **Workflow 00**: tạo bộ template mới cạnh bộ cũ | PR 84, `00` xanh trên lab; còn merge, rồi `01`, `03`, `04` |
 | | 16 | Siết quyền truy cập Proxmox → lab L6 | Chưa làm |
 | | 17 | Dọn dẹp và tài liệu | Chưa làm |
 
@@ -1386,7 +1386,7 @@ Tải nhẹ được gửi từ laptop thay vì CT120, để không đội CPU c
 
 ### PR 14c: SSH thẳng vào IP riêng của node
 
-**Trạng thái:** duyệt và viết code ngày 2027-01-01, chưa push nên CI chưa chạy.
+**Trạng thái (2027-01-02):** [PR 83](https://github.com/TungLamisreal/proxmox_github_actions/pull/83) đã merge vào `rebuild`.
 
 **Ví dụ lỗi:** `00` hỏi "máy gốc 9000 có đó không" bằng `qm config 9000`, gửi tới 192.168.150.49. Lệnh này chỉ thấy máy nằm trên chính node trả lời. 9000 ở node1, mà cả ba node cùng giữ .49:
 
@@ -1409,8 +1409,8 @@ CT120 ── qm config 9000 ──→ .49 ─┬─ node1 trả lời → thấy
 
 | Đã kiểm tra | Kết quả |
 |---|---|
-| `test_proxmox_host`, `test_cluster_config` trên laptop | 31 test đạt. Laptop không có `pytest` nên dùng bộ chạy tạm, CI mới là kết quả chính thức |
-| `test_security_playbook` | Chưa chạy, cần Ansible nên chờ CI |
+| `test_proxmox_host`, `test_cluster_config` trên laptop | 31 test đạt. Laptop không có `pytest` nên dùng bộ chạy tạm, kết quả chính thức là CI |
+| CI của PR 83, gồm cả `test_security_playbook` | Xanh |
 | SSH từ CT120 tới .10, .11, .12 bằng `id_ed25519_pve` | Đúng node1, node2, node3; chỉ node1 thấy 9000 |
 
 Workflow `00` cũ vẫn gọi .49 cho tới khi được viết lại ở PR 15.
@@ -1418,7 +1418,18 @@ Workflow `00` cũ vẫn gọi .49 cho tới khi được viết lại ở PR 15.
 
 ### PR 15: Workflow 00
 
-**Trạng thái:** chủ repo duyệt **bản ngắn** ngày 2027-01-01. Chưa có code, làm sau PR 14c (SSH thẳng vào IP riêng của node).
+**Trạng thái (2027-01-02):** [PR 84](https://github.com/TungLamisreal/proxmox_github_actions/pull/84), CI xanh. `00` đã xanh trên lab khi chạy từ branch này, xem [Kết quả lab](#kết-quả-lab-của-00). Chưa merge, chưa chạy `01`, `03`, `04` với bộ mới.
+
+| Việc | Kiểm bằng gì | Đã chứng minh |
+|---|---|---|
+| Không đụng máy có sẵn, dọn đúng máy tạm | Chạy script build thật với `pct` giả, cho hỏng ở từng bước | Có, bằng lỗi giả lập |
+| File nén cũ còn nguyên khi build hỏng | Như trên | Có, bằng lỗi giả lập |
+| `check` và `verify` nêu đúng thứ thiếu | Unit test với API giả | Có |
+| Grafana sai checksum không để lại file | Chạy `download.sh` với `curl` giả | Có |
+| File Packer hợp lệ | `packer validate`, `packer fmt` trong CI | Có, CI xanh |
+| Đổi tên file nén không thay máy | Terraform plan thật từ state mẫu, kèm một lần bỏ `ignore_changes` để chắc rằng phép thử bắt được lỗi | Có, CI xanh. Trên cụm thật chờ `01` |
+| Packer tạo được bộ template trên cụm thật | Lab, run 53265785613 | Có |
+| Clone database sang node khác | Chỉ lab L6 mới trả lời được | **Chưa** |
 
 **Lý do:** `00` tạo template cho mọi máy, nhưng đang là một job 90 phút với khoảng 200 dòng Bash trong YAML. Hỏng ở bước cuối thì phải làm lại từ đầu. Nó cũng không chịu chạy khi template cũ còn đó, mà không có bước nào xóa template cũ.
 
@@ -1469,7 +1480,7 @@ Terraform nhớ LB được tạo từ file `v2`. Khi `cluster.json` ghi `v3`, n
 
 Vậy không mất máy, nhưng `01` sẽ không chạy được từ lúc merge tới `02` của L6. **Sửa:** thêm `operating_system[0].template_file_id` vào `ignore_changes` của ba loại máy này. Database và app đã làm như vậy với `clone`: template chỉ có ý nghĩa lúc máy được tạo. Đổi lại, máy đang chạy chỉ nhận file nén mới sau `02` rồi `01`.
 
-Đây là đổi hành vi nên đi một commit riêng. **Chưa thử bằng Terraform thật**; CI sẽ plan từ một state mẫu ghi `v2` và yêu cầu không có lệnh thay máy.
+Đây là đổi hành vi nên đi một commit riêng. CI chạy `tests/terraform_archive_change.py`: plan từ một state mẫu sau khi đổi tên file, và yêu cầu không có lệnh thay máy.
 
 #### Một template cho mỗi loại
 
@@ -1540,6 +1551,7 @@ Thời gian lấy từ lần chạy xanh ngày 2026-11-01. Lần đó tạo sáu
 | `scripts/meowcloud/proxmox.py` | `check_templates` chuyển từ `provision_preflight.py` ra chỗ dùng chung |
 | `packer/lxc-archives.pkr.hcl` | Gộp `lxc-base` và `lxc-roles`, vì cả hai cùng làm "tạo máy tạm, cài, nén, xóa máy tạm" |
 | `packer/scripts/build-archives.sh` | Đổi tên từ `build-role-archives.sh`, tạo cả bốn file |
+| `packer/scripts/build-container.sh` | Mới. Phần chung của hai script build: tạo máy, chạy script trong máy, dọn khi hỏng |
 | `packer/scripts/21-observer-packages.sh` | Cài thêm Grafana, Loki, Alloy, để ở trạng thái tắt |
 | `monitoring/grafana/download.sh` | Tách phần tải từ `install.sh`, dùng chung cho Packer và `01`, để link, phiên bản và checksum chỉ ghi một nơi |
 | `packer/lxc-app-template.pkr.hcl`, `packer/scripts/build-app-template.sh` | Thay `lxc-docker.pkr.hcl`; phần lệnh dài chuyển sang script để test được |
@@ -1549,7 +1561,7 @@ Thời gian lấy từ lần chạy xanh ngày 2026-11-01. Lần đó tạo sáu
 | `terraform/platform/` | `ignore_changes` như trên; hai máy database clone từ cùng một template, node của nó do `01` truyền vào |
 | `ci.yml` | Thêm job `packer` |
 
-- **Packer tự đọc `cluster.json`** bằng `jsondecode(file(...))`, giống Terraform. Nhờ vậy .49 không còn nằm trong bốn file, và YAML không phải truyền VMID.
+- **Packer tự đọc `cluster.json`** bằng `jsondecode(file(...))`, giống Terraform. Khác một điểm: trong Packer, `file()` tính đường dẫn từ thư mục chứa file `.pkr.hcl`, nên không ghép `path.root`. Nhờ vậy .49 không còn nằm trong bốn file, và YAML không phải truyền VMID.
 - **Key:** SSH vào Proxmox dùng `id_ed25519_pve`. `id_ed25519` chỉ còn để vào máy build database và làm public key trong template app.
 - **File nén:** ghi vào `.staging` rồi `mv`, cho cả base. Trước đây base ghi thẳng vào tên cuối, đứt giữa chừng là còn lại file hỏng.
 - **Phiên bản:** ghim plugin Proxmox `= 1.2.4`, CI dùng Packer 1.16.2, đúng bản trên CT120. Bỏ `apt-get install` ở mỗi lần chạy.
@@ -1564,7 +1576,7 @@ Thời gian lấy từ lần chạy xanh ngày 2026-11-01. Lần đó tạo sáu
 | `archives` | Máy tạm 997, file `v3` | Tải gói lỗi, sai vai trò | Mã lỗi, `40-image-role-gate.sh` | Bù trừ: xóa đúng máy tạm do lần này tạo. File cuối chưa bị đụng | Tự động, rồi bấm "Re-run failed jobs" |
 | `app-template` | Máy 9110 | Cài đặt lỗi | Mã lỗi | Bù trừ: xóa 9110 nếu lần này tạo ra và nó chưa thành template | Tự động, rồi bấm "Re-run failed jobs" |
 | `database-template` | Máy 9011 | Cài đặt lỗi | Mã lỗi của Packer | Bù trừ: Packer tự xóa máy build của nó | Tự động, rồi bấm "Re-run failed jobs" |
-| Mọi job build | Như trên | Bị hủy hoặc mất kết nối nên không kịp dọn | Job chạy lại thấy số đã tồn tại | Fail-closed, nêu đúng số và node | Thủ công: xóa máy đó |
+| Mọi job build | Như trên | Bị hủy hoặc mất kết nối nên không kịp dọn. Script trên node1 có thể vẫn chạy tiếp một lúc | Job chạy lại thấy số đã tồn tại | Fail-closed, nêu đúng số và node | Thủ công: xóa máy đó |
 | `verify` | Không | Thiếu hoặc sai template | Cùng hàm với `01` | Fail-closed, chưa merge nên `01`, `03` vẫn dùng bộ cũ | Thủ công |
 
 - Không bao giờ tự xóa hay lặng lẽ dùng lại một template đã có.
@@ -1597,7 +1609,59 @@ Các nhánh lỗi phải có test: thiếu máy gốc, số đã có máy, còn 
 | 5 | Merge, chạy `01` | Không máy nào bị thay |
 | 6 | Chạy `03` thêm một backend, rồi `04` bớt lại | Máy mới là clone của 9110 |
 
-**Dừng và hủy lần chạy nếu:** Ceph rời `HEALTH_OK`, một node còn dưới 1 GB RAM, hoặc VIP không trả lời. Không hạ bộ nhớ của Ceph để lấy chỗ. Lệnh cụ thể được viết khi code xong; mỗi lần chạy cần duyệt riêng.
+**Dừng và hủy lần chạy nếu:** Ceph rời `HEALTH_OK`, một node còn dưới 1 GB RAM, hoặc VIP không trả lời. Không hạ bộ nhớ của Ceph để lấy chỗ. Mỗi lần chạy cần duyệt riêng.
+
+**Bước 2, chỉ đọc.** Chạy trên CT120:
+
+```bash
+systemctl is-active meowcloud-autoscaler.service
+ssh -i ~/.ssh/id_ed25519_pve root@192.168.150.10 'ceph health; pvesh get /cluster/resources --type vm --output-format json' | grep -oE 'HEALTH_[A-Z]+|"vmid":(997|9110|9011)\b'
+```
+
+Mong đợi: `inactive` và `HEALTH_OK`, không có dòng `"vmid"` nào. Có dòng đó nghĩa là số đã bị dùng, `00` cũng sẽ dừng và nêu tên máy.
+
+**Bước 3, tạo template.** Chạy trên laptop:
+
+```powershell
+E:/tools/gh/bin/gh.exe workflow run 00-build-golden-images.yml --ref rebuild-template-workflow
+```
+
+Mong đợi: sáu job xanh. Job nào đỏ thì đọc dòng `[STOP]` trước, rồi bấm "Re-run failed jobs".
+
+**Cách dừng:** bấm "Cancel workflow" trên GitHub. Sau đó xem 997, 9110, 9011 còn sót trên Proxmox không. Máy `9110` hoặc `9011` chưa có biểu tượng template là máy dở, xóa được. Nếu 997 vẫn đang chạy lệnh thì chờ nó dừng hẳn rồi mới xóa.
+
+**Bước 4, kiểm tra.** Trên CT120:
+
+```bash
+ssh -i ~/.ssh/id_ed25519_pve root@192.168.150.10 'pvesh get /cluster/resources --type vm --output-format json' | grep -oE '"vmid":(9110|9011|910[0-2]|900[0-3])\b' | sort -u
+curl -s -o /dev/null -w '%{http_code}\n' http://192.168.150.100/
+```
+
+Mong đợi: chín số (hai mới, sáu template cũ, máy gốc 9000) và `200`.
+
+#### Kết quả lab của `00`
+
+[Run 53265785613](https://github.com/TungLamisreal/proxmox_github_actions/actions/runs/53265785613), ngày 2027-01-02, branch của PR 15, commit `e7e608d`. Sáu job xanh ngay lần đầu, mất 19 phút.
+
+| Job | Thời gian |
+|---|---|
+| `check` | 20 giây |
+| `archives` | 10 phút 54 giây |
+| `app-template` | 2 phút 37 giây |
+| `database-template` | 4 phút 19 giây |
+| `verify` | 18 giây |
+
+Ước tính trước đó là 30–40 phút vì tính Grafana tải ở 0,44 MB/s. Lần này cả image observer, gồm tải Grafana, Loki và Alloy, xong trong khoảng 4 phút. Tốc độ mạng mỗi lần mỗi khác.
+
+| Bước | Kết quả |
+|---|---|
+| 1. DHCP | pfSense cấp .30 đến .45, không chứa IP tĩnh nào trong `cluster.json` |
+| 2. Điều kiện trước khi chạy | Đạt: vòng lặp tắt, `HEALTH_OK`, không workflow nào chạy, ba số 997, 9110, 9011 còn trống |
+| 3. Trong lúc chạy | Mọi lần hỏi đều thấy web trả 200 và Ceph `HEALTH_OK`; RAM còn ít nhất của một node là 2882 MB |
+| 4. Sau khi chạy | Có 9110 và 9011 ở node1, sáu template cũ và 9000 còn nguyên, 15 máy vẫn chạy, không còn 997 và file tạm |
+| 5, 6. `01`, `03`, `04` | **Chưa chạy**, chờ merge |
+
+File nén `v3`: base 166 MB, LB 172 MB, tunnel 186 MB, observer 862 MB (bản `v2` là 214 MB, tăng vì có Grafana, Loki, Alloy). Cả bốn khoảng 1,4 GB, gấp đôi ước tính 0,7 GiB ở bảng trên; `shared-fs` còn 61 GB trước khi chạy.
 
 **Xong khi:** CI xanh có `packer validate`, mọi nhánh lỗi trên có test, `00` xanh trên lab và `01` không thay máy nào.
 
