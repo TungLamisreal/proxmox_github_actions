@@ -101,7 +101,7 @@ Những phụ thuộc vẫn giữ: 06 cần DB do 01 tạo; 05, 03 và 04 cần 
 
 - Tạo theo thứ tự `platform` → `app`, xóa theo thứ tự ngược lại.
 - Hai root không đọc state của nhau. IP lấy từ `cluster.json`.
-- Tách state giới hạn những gì Terraform có thể xóa. Token Proxmox vẫn có toàn quyền cho tới PR 16.
+- Tách state giới hạn những gì Terraform có thể xóa. Token Proxmox là giới hạn thứ hai: nó không sửa được CT120, máy gốc 9000, người dùng hay firewall chung của cụm, nhưng vẫn xóa được mọi máy khác.
 
 ### Số lượng máy
 
