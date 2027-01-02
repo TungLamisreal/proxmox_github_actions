@@ -126,6 +126,8 @@ jobs:
           done
       - run: packer fmt -check -diff packer
       - run: packer init packer/db-kvm.pkr.hcl
+        env:
+          PACKER_GITHUB_API_TOKEN: ${{ github.token }}
       - name: Validate every file
         run: |
           for file in packer/*.pkr.hcl; do
@@ -152,6 +154,8 @@ jobs:
         with:
           version: "1.16.2"
       - run: bash tests/proxmox_access.sh
+        env:
+          PACKER_GITHUB_API_TOKEN: ${{ github.token }}
       - name: Validate the machines that test a new token
         run: |
           terraform -chdir=tests/proxmox_token fmt -check -diff
