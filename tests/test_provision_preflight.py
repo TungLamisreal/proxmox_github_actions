@@ -96,10 +96,9 @@ def test_a_running_autoscaler_is_refused(lab, capsys):
     assert "Stop meowcloud-autoscaler.service" in lab.problems(capsys)
 
 
-@pytest.mark.parametrize("name", ["guest_key", "pve_key"])
-def test_missing_ssh_key_is_named(lab, capsys, name):
-    path = lab.cluster["ssh"][name]
-    lab.cluster["ssh"][name] = path + "-missing"
+def test_missing_ssh_key_is_named(lab, capsys):
+    path = lab.cluster["ssh"]["guest_key"]
+    lab.cluster["ssh"]["guest_key"] = path + "-missing"
     assert path + "-missing" in lab.problems(capsys)
 
 

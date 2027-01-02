@@ -89,7 +89,7 @@
 | | 14c | SSH thẳng vào IP riêng của node, tách từ PR 16 | Xong, đã merge PR 83 |
 | | 15 | **Workflow 00**: tạo bộ template mới cạnh bộ cũ | Xong (PR 84), `00`, `01`, `03`, `04` xanh trên lab |
 | | 16 | Siết quyền truy cập Proxmox | Đang làm trên branch `rebuild-proxmox-access` |
-| | 16c | Bỏ SSH root vào Proxmox, chỉ dùng API | Đang làm trên branch `rebuild-proxmox-without-root` |
+| | 16c | Bỏ SSH root vào Proxmox, chỉ dùng API | Code xong trên branch `rebuild-proxmox-without-root`, chờ duyệt push và CI |
 | | 16b | Kiểm tra SSH host key của máy khách → lab L6 | Chưa làm |
 | | 17 | Dọn dẹp và tài liệu | Chưa làm |
 
@@ -1886,29 +1886,41 @@ Mong đợi: đúng fingerprint ở bước 1, `1 added`, rồi ba dòng `200`. 
 ```bash
 pveum user add meowcloud@pve --comment "GitHub Actions workflows"
 pveum role add MeowCloudGuests --privs "VM.Allocate,VM.Audit,VM.Clone,VM.Config.CDROM,VM.Config.CPU,VM.Config.Cloudinit,VM.Config.Disk,VM.Config.HWType,VM.Config.Memory,VM.Config.Network,VM.Config.Options,VM.GuestAgent.Audit,VM.PowerMgmt"
-grant() { pveum acl modify "$1" --users meowcloud@pve --roles "$2"; }
+pveum role add MeowCloudHA --privs "Sys.Console"
+pveum role add MeowCloudArchives --privs "Datastore.AllocateSpace,Datastore.AllocateTemplate,Datastore.Audit"
+grant() { pveum acl modify "$1" --users meowcloud@pve --roles "$2" "${@:3}"; }
 grant / PVEAuditor
+grant / MeowCloudHA --propagate 0
 grant /vms MeowCloudGuests
 grant /vms/120 PVEAuditor
 grant /vms/9000 PVETemplateUser
 grant /storage/general_pool PVEDatastoreUser
 grant /storage/db_pool PVEDatastoreUser
-grant /storage/shared-fs PVEDatastoreUser
+grant /storage/shared-fs MeowCloudArchives
 grant /sdn/zones/localnetwork/vmbr0 PVESDNUser
-pveum user permissions meowcloud@pve --path /vms/120
-pveum user permissions meowcloud@pve --path /vms/151
+for path in / /nodes/node1 /storage/shared-fs /vms/120 /vms/151; do pveum user permissions meowcloud@pve --path "$path"; done
 ```
 
 | Đường dẫn | Được làm gì | Workflow cần để |
 |---|---|---|
 | `/` | Chỉ xem | Kiểm tra node, Ceph, danh sách máy |
+| `/`, không lan xuống dưới | Ghi cấu hình HA | `01`, `02` |
 | `/vms` | Tạo, sửa, bật tắt, xóa máy | `00` đến `04` |
 | `/vms/120` | Chỉ xem | Không ai được sửa runner |
 | `/vms/9000` | Xem, clone | `00` dựng template database |
 | Ba storage | Cấp chỗ cho ổ đĩa | Tạo máy |
+| `shared-fs` | Thêm: upload archive | `00` |
 | `vmbr0` | Cắm card mạng | Tạo máy |
 
-Mong đợi: quyền trên `/vms/120` không có `VM.Allocate`, `VM.Config.*`, `VM.PowerMgmt`; trên `/vms/151` thì có. **Dừng nếu** `/vms/120` có các quyền đó.
+| Đường dẫn | Phải có | Không được có |
+|---|---|---|
+| `/` | `Sys.Console` | `Sys.Modify` |
+| `/nodes/node1` | `Sys.Audit` | `Sys.Console`, vì quyền này ở đây mở được shell của node |
+| `/storage/shared-fs` | `Datastore.AllocateTemplate` | `Datastore.Allocate` |
+| `/vms/120` | `VM.Audit` | `VM.Allocate`, `VM.Config.*`, `VM.PowerMgmt` |
+| `/vms/151` | `VM.Allocate` | |
+
+**Dừng nếu** có một quyền ở cột cuối.
 
 Sau đó tạo token. Giá trị chỉ hiện một lần: cất vào password manager, không gửi qua chat.
 
@@ -1918,7 +1930,7 @@ pveum user token add meowcloud@pve workflows --privsep 0
 
 `--privsep 0` nghĩa là token có đúng quyền của user này. User không có mật khẩu nên không đăng nhập web được.
 
-Hoàn tác cả bước: `pveum user delete meowcloud@pve` rồi `pveum role delete MeowCloudGuests`.
+Hoàn tác cả bước: `pveum user delete meowcloud@pve` rồi `pveum role delete` lần lượt `MeowCloudGuests`, `MeowCloudHA`, `MeowCloudArchives`.
 
 **4. Thử token trên máy tạm.** `tests/proxmox_token` tạo một LXC 998 từ 9110 bằng chính module mà `03` dùng, và một VM 999 từ 9011 không bật. Cả hai nằm ở node2 còn template ở node1, nên bước này cũng thử clone sang node khác. LXC dùng IP của be-5 (`.105`): cần đang có tối đa 4 backend và vòng lặp đang tắt.
 
@@ -1957,7 +1969,7 @@ Mong đợi: 998 `running`, `nesting=1`, `unprivileged: 1`, firewall bật với
 | Lỗi ở `features` hoặc nói chỉ `root@pam` mới được | Dừng. Giữ token cũ, ghi giới hạn vào PLAN |
 | `destroy` cũng lỗi | Xem `pct config 998` và `qm config 999` đúng là `token-test` rồi mới xóa tay trên Proxmox |
 
-Chưa thử được ở đây: Packer clone 9000 rồi chuyển thành template. `00` trong L6 sẽ thử.
+Chưa thử được ở đây: Packer clone 9000 rồi chuyển thành template, upload archive, ghi cấu hình HA. `00` và `01` trong L6 sẽ thử.
 
 **5. Merge PR 16, rồi đổi hai secret.** Chạy trên laptop, lệnh thứ hai sẽ hỏi giá trị:
 
@@ -2007,7 +2019,7 @@ Mong đợi sau khoảng 15 giây: luật số 0 là luật vừa thêm, `.49` c
 
 ### Chạy L6
 
-Làm sau PR 16b. Mỗi lần chạy workflow duyệt riêng; không bước nào chạy song song. Lệnh chạy workflow trên laptop, lệnh `node` trên CT120.
+Làm sau khi PR 16, 16c, 16b đã merge. Mỗi lần chạy workflow duyệt riêng; không bước nào chạy song song. Lệnh chạy workflow trên laptop, lệnh `node` trên CT120.
 
 **Điều kiện:** mục chuẩn bị xong, vòng lặp tắt, `HEALTH_OK`, không workflow nào đang chạy, và đã quyết định bỏ hay backup dữ liệu database. `02` xóa database thật.
 
@@ -2034,7 +2046,7 @@ Mong đợi: VIP sang 142 và `200`, rồi VIP về 141. CI đo được khoản
 |---|---|---|---|
 | a | `02-destroy-infra.yml --ref rebuild -f confirm=DESTROY-MEOWCLOUD -f data_loss=discard-demo-data` | Chỉ còn 120, 9000 và các template | Còn máy khác, hoặc lỗi 403 |
 | b | Chủ repo xóa 9110 và 9011, xem lệnh bên dưới | Hai số trống | Proxmox báo còn linked clone |
-| c | `00-build-golden-images.yml --ref rebuild` | Xanh, có lại 9110 và 9011 | Packer báo 403 |
+| c | `00-build-golden-images.yml --ref rebuild` | Xanh, có lại 9110 và 9011, không còn 997 | Lỗi 403, hoặc log nêu container không xóa được |
 | d | `01-provision-infra.yml --ref rebuild` | Xanh. Database và app có máy ở cả ba node, nên đã clone sang node khác | Đỏ: giữ state, không tự destroy |
 | e | `06-db-streaming-replication.yml --ref rebuild -f mode=deploy` | Một leader, một replica | Không có leader |
 | f | `05-app-deploy.yml --ref rebuild` | Xanh, `/api/db-health` qua VIP trả `200` | Rollback chạy mà VIP vẫn hỏng |
@@ -2075,7 +2087,23 @@ Xong thì `kill $DB` trên laptop và `sudo systemctl stop meowcloud-autoscaler`
 
 **Dừng ngay nếu:** Ceph rời `HEALTH_OK`, một node không trả lời, hoặc hai run cùng loại nối nhau mà số máy không cần đổi.
 
-**4. L6 đạt thì chủ repo dọn,** mỗi việc duyệt riêng: bộ template cũ và file `v2` như ở bảng mốc; `pveum user token delete root@pam iac-token`; file `authorized_keys.before-pr16`. Hai secret `PROXMOX_API_URL` và `SSH_PRIVATE_KEY` chỉ còn `main` dùng, xóa sau lần merge cuối.
+**4. Gỡ key SSH root của CT120.** Chỉ làm khi bước 2 và 3 đều đạt. Từ đây lệnh tắt `node` không dùng được nữa, kiểm tra Proxmox bằng web hoặc console. Mở sẵn một phiên root trên node1 và giữ tới hết bước:
+
+```bash
+cp /etc/pve/priv/authorized_keys /root/authorized_keys.before-l6
+grep -v ' github-runner@pve$' /root/authorized_keys.before-l6 > /root/authorized_keys.new
+diff /root/authorized_keys.before-l6 /root/authorized_keys.new | cut -c1-20; awk '{print $NF}' /root/authorized_keys.new
+```
+
+Mong đợi: `diff` chỉ có một dòng `<`; còn lại `root@node1`, `root@node2`, `root@node3`. **Dừng nếu** khác. Đúng thì ghi:
+
+```bash
+cat /root/authorized_keys.new > /etc/pve/priv/authorized_keys
+```
+
+Trên CT120, `node 10 hostname` phải báo `Permission denied`. Rồi chạy lại `01`: phải xanh và không đổi máy nào, chứng tỏ workflow không cần key này. `01` đỏ vì thiếu key thì khôi phục trong phiên root: `cat /root/authorized_keys.before-l6 > /etc/pve/priv/authorized_keys`. Xanh rồi thì xóa `~/.ssh/id_ed25519_pve` và `.pub` trên CT120.
+
+**5. L6 đạt thì chủ repo dọn,** mỗi việc duyệt riêng: bộ template cũ và file `v2` như ở bảng mốc; `pveum user token delete root@pam iac-token`; hai file `authorized_keys.before-pr16`, `authorized_keys.before-l6`. Hai secret `PROXMOX_API_URL` và `SSH_PRIVATE_KEY` chỉ còn `main` dùng, xóa sau lần merge cuối.
 
 ## Mở rộng: Giao thức Healing
 

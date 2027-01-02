@@ -60,7 +60,7 @@ def load_cluster(path=DEFAULT_PATH):
 
 
 def _validate(cluster):
-    for section, names in (("ssh", ("guest_key", "pve_key")), ("templates", ("storage", "debian", "archives", "app_marker"))):
+    for section, names in (("ssh", ("guest_key",)), ("templates", ("storage", "debian", "archives", "app_marker"))):
         for name in names:
             cluster[section][name]
     if not cluster["nodes"]:

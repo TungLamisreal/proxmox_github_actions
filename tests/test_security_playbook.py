@@ -9,6 +9,7 @@ from meowcloud.config import load_cluster
 
 PLAYBOOK = Path(__file__).resolve().parents[1] / "ansible/playbooks/deploy/security.yml"
 KNOWN_HOSTS = PLAYBOOK.parents[3] / "config/known_hosts"
+ENABLED = ("-e", "security_install_pve_forwarders=true", "-e", "security_pve_key=/root/owner_key")
 
 
 def forwarders(tmp_path, cluster, *options, variable="ansible_host"):
@@ -34,13 +35,18 @@ def test_every_node_of_cluster_json_forwards_its_firewall_log(tmp_path):
     cluster = load_cluster()
     cluster["nodes"].append("node4")
     cluster["network"]["node_addresses"]["node4"] = "192.168.150.30"
-    assert forwarders(tmp_path, cluster, "-e", "security_install_pve_forwarders=true") == {
+    assert forwarders(tmp_path, cluster, *ENABLED) == {
         "pve-security-node1": "192.168.150.10", "pve-security-node2": "192.168.150.11",
         "pve-security-node3": "192.168.150.12", "pve-security-node4": "192.168.150.30"}
 
 
 def test_nodes_are_left_alone_by_default(tmp_path):
     assert forwarders(tmp_path, load_cluster()) == {}
+
+
+def test_forwarders_use_the_key_that_the_owner_names(tmp_path):
+    keys = forwarders(tmp_path, load_cluster(), *ENABLED, variable="ansible_ssh_private_key_file")
+    assert set(keys.values()) == {"/root/owner_key"}
 
 
 def test_every_node_has_exactly_one_host_key():
@@ -51,9 +57,8 @@ def test_every_node_has_exactly_one_host_key():
 
 
 def test_forwarders_trust_only_the_host_keys_of_the_repository(tmp_path):
-    enabled = ("-e", "security_install_pve_forwarders=true")
-    checking = forwarders(tmp_path / "checking", load_cluster(), *enabled, variable="ansible_host_key_checking")
-    arguments = forwarders(tmp_path / "arguments", load_cluster(), *enabled, variable="ansible_ssh_args")
+    checking = forwarders(tmp_path / "checking", load_cluster(), *ENABLED, variable="ansible_host_key_checking")
+    arguments = forwarders(tmp_path / "arguments", load_cluster(), *ENABLED, variable="ansible_ssh_args")
     assert set(checking.values()) == {True}
     for value in arguments.values():
         result = subprocess.run(["ssh", "-G", *value.split(), "192.0.2.1"], capture_output=True, text=True, check=True)

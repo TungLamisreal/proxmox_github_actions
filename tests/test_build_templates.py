@@ -109,10 +109,9 @@ def test_missing_packer_is_refused(lab, monkeypatch, capsys):
     assert "Packer is not installed" in lab.problems("check", capsys)
 
 
-@pytest.mark.parametrize("name", ["guest_key", "pve_key"])
-def test_missing_ssh_key_is_named(lab, capsys, name):
-    lab.cluster["ssh"][name] += "-missing"
-    assert lab.cluster["ssh"][name] in lab.problems("check", capsys)
+def test_missing_ssh_key_is_named(lab, capsys):
+    lab.cluster["ssh"]["guest_key"] += "-missing"
+    assert lab.cluster["ssh"]["guest_key"] in lab.problems("check", capsys)
 
 
 @pytest.mark.parametrize("stage", ["check", "verify"])

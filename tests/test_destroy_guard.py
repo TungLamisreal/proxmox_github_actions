@@ -1,4 +1,3 @@
-import copy
 import os
 import time
 from types import SimpleNamespace
@@ -7,7 +6,6 @@ import pytest
 
 import destroy_guard as guard
 from meowcloud import runner
-from meowcloud.config import load_cluster
 from meowcloud.runner import CREDENTIALS
 
 COMPLETE = "CREATE ROLE meowcrud;\n--\n-- PostgreSQL database cluster dump complete\n--\n"
@@ -15,14 +13,9 @@ COMPLETE = "CREATE ROLE meowcrud;\n--\n-- PostgreSQL database cluster dump compl
 
 @pytest.fixture
 def lab(tmp_path, monkeypatch):
-    cluster = copy.deepcopy(load_cluster())
-    key = tmp_path / "pve_key"
-    key.write_text("key")
-    cluster["ssh"]["pve_key"] = str(key)
     backups = tmp_path / "backups"
     backups.mkdir()
     guests = [{"vmid": 271, "status": "running"}]
-    monkeypatch.setattr(guard, "load_cluster", lambda: cluster)
     monkeypatch.setattr(guard, "BACKUP_DIRECTORY", backups)
     services = set()
     monkeypatch.setattr(runner.subprocess, "run", lambda command, check: SimpleNamespace(returncode=0 if command[-1] in services else 3))
@@ -48,7 +41,7 @@ def lab(tmp_path, monkeypatch):
             os.utime(path, (modified, modified))
 
     lab = Lab()
-    lab.key, lab.guests, lab.services = key, guests, services
+    lab.guests, lab.services = guests, services
     return lab
 
 
@@ -95,11 +88,6 @@ def test_locked_machine_is_refused(lab, capsys):
 def test_a_running_autoscaler_is_refused(lab, capsys):
     lab.services.add("meowcloud-autoscaler.service")
     assert "Stop meowcloud-autoscaler.service" in lab.problems(capsys)
-
-
-def test_missing_proxmox_key_is_named(lab, capsys):
-    lab.key.unlink()
-    assert str(lab.key) in lab.problems(capsys)
 
 
 def test_missing_credentials_stop_before_any_request(lab, monkeypatch, capsys):

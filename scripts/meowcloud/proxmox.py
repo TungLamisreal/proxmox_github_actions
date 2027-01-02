@@ -1,11 +1,16 @@
+import hashlib
 import http.client
+import itertools
 import json
 import os
+import re
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 
-APP_TEMPLATE_STORAGE = "general_pool:"
+DISK_STORAGE = "general_pool"
 API_PORT = 8006
 
 
@@ -57,6 +62,53 @@ def api_get(path):
     return api_request("GET", path)
 
 
+def wait_for(read, problem, seconds=120):
+    deadline = time.monotonic() + seconds
+    while not (value := read()):
+        if time.monotonic() > deadline:
+            raise ProxmoxError(f"{problem} after {seconds} seconds")
+        time.sleep(2)
+    return value
+
+
+def _task_path(node, upid):
+    return f"/nodes/{node}/tasks/{urllib.parse.quote(upid, safe='')}"
+
+
+def finish_task(node, upid):
+    def ended():
+        status = api_get(f"{_task_path(node, upid)}/status")
+        return status["status"] == "stopped" and status["exitstatus"]
+
+    result = wait_for(ended, f"Task {upid} is still running", 900)
+    if result != "OK" and not result.startswith("WARNINGS"):
+        raise ProxmoxError(f"Task {upid} failed: {result}")
+
+
+def created_host_key(node, upid):
+    log = "\n".join(line["t"] for line in api_get(f"{_task_path(node, upid)}/log?limit=5000"))
+    found = re.search(r"'ssh_host_ed25519_key'.*\n.*(SHA256:[A-Za-z0-9+/]{43})", log)
+    if not found:
+        raise ProxmoxError(f"Task {upid} did not report the SSH host key of the container")
+    return found[1]
+
+
+def upload_archive(node, storage, path):
+    with path.open("rb") as archive:
+        fields = {"content": "vztmpl", "checksum-algorithm": "sha256", "checksum": hashlib.file_digest(archive, "sha256").hexdigest()}
+        archive.seek(0)
+        boundary = uuid.uuid4().hex
+        head = "".join(f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n' for name, value in fields.items())
+        head = (f'{head}--{boundary}\r\nContent-Disposition: form-data; name="filename"; filename="{path.name}"\r\n'
+                "Content-Type: application/octet-stream\r\n\r\n").encode()
+        tail = f"\r\n--{boundary}--\r\n".encode()
+        upid = send("POST", f"/nodes/{node}/storage/{storage}/upload",
+                    itertools.chain([head], iter(lambda: archive.read(1 << 20), b""), [tail]),
+                    {"Content-Type": f"multipart/form-data; boundary={boundary}",
+                     "Content-Length": str(len(head) + path.stat().st_size + len(tail))}, timeout=600)
+    finish_task(node, upid)
+
+
 def require_quorum(status):
     if not any(row["type"] == "cluster" and row.get("quorate") == 1 for row in status or []):
         raise ProxmoxError("it has no confirmed quorum")
@@ -78,7 +130,7 @@ def select_app_template(cluster, guests, online_nodes, get=api_get):
     template, config = _find_template(guests, "lxc", cluster["templates"]["app"], online_nodes, get)
     if (
         str(config.get("description", "")).strip() == cluster["templates"]["app_marker"]
-        and str(config.get("rootfs", "")).startswith(APP_TEMPLATE_STORAGE)
+        and str(config.get("rootfs", "")).startswith(f"{DISK_STORAGE}:")
     ):
         return template
     return None

@@ -7,6 +7,14 @@ import ssl
 QUORATE = [{"type": "cluster", "quorate": 1}]
 
 
+def listen(certificate, handler, port):
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(f"{certificate}.pem", f"{certificate}.key")
+    server = ThreadingHTTPServer(("127.0.0.1", port), handler)
+    server.socket = context.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
+    return server
+
+
 def start(certificate, requests, answers, port=0):
     class Handler(BaseHTTPRequestHandler):
         def answer(self):
@@ -23,11 +31,7 @@ def start(certificate, requests, answers, port=0):
         def log_message(self, *_):
             pass
 
-    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    context.load_cert_chain(f"{certificate}.pem", f"{certificate}.key")
-    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
-    server.socket = context.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
-    return server
+    return listen(certificate, Handler, port)
 
 
 if __name__ == "__main__":

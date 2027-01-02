@@ -286,7 +286,7 @@
         groups: meow_pve_security_forwarders
         ansible_host: "{{ item.value }}"
         ansible_user: root
-        ansible_ssh_private_key_file: "{{ security_cluster.ssh.pve_key }}"
+        ansible_ssh_private_key_file: "{{ security_pve_key }}"
         ansible_host_key_checking: true
         ansible_ssh_args: >-
           -o ControlMaster=auto -o ControlPersist=60s -o StrictHostKeyChecking=yes

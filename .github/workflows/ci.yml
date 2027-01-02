@@ -190,6 +190,18 @@ jobs:
       - run: actionlint -color
       - run: git ls-files -z '*.sh' | xargs -0 shellcheck
 
+  container-templates:
+    name: "Container archives and app template"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run workflow 00 against throwaway containers
+        env:
+          TF_VAR_proxmox_api_token_id: ci@pve!ci
+          TF_VAR_proxmox_api_token_secret: 00000000-0000-0000-0000-000000000000
+        run: bash tests/template_build/run.sh
+
   database-cluster:
     name: "Database cluster and failover"
     runs-on: ubuntu-24.04
@@ -227,7 +239,7 @@ jobs:
   summary:
     name: "CI summary"
     if: always()
-    needs: [unit, terraform, terraform-apply, packer, proxmox-access, ansible, lint, database-cluster, rolling-release]
+    needs: [unit, terraform, terraform-apply, packer, proxmox-access, ansible, lint, container-templates, database-cluster, rolling-release]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
@@ -237,4 +249,4 @@ jobs:
           RESULTS: ${{ toJSON(needs) }}
         run: >-
           python3 scripts/workflow_summary.py --results "$RESULTS"
-          --required unit terraform terraform-apply packer proxmox-access ansible lint database-cluster rolling-release
+          --required unit terraform terraform-apply packer proxmox-access ansible lint container-templates database-cluster rolling-release
