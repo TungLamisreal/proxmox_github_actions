@@ -1,4 +1,5 @@
 from meowcloud.config import address
+from meowcloud.runner import HOST_KEY_OPTIONS
 
 
 def render(cluster, backend_count, frontend_count):
@@ -19,7 +20,7 @@ def render(cluster, backend_count, frontend_count):
             f"ansible_ssh_private_key_file={cluster['ssh']['guest_key']}",
             "ansible_python_interpreter=/usr/bin/python3",
             f"network_gateway={cluster['network']['gateway']}",
-            "ansible_ssh_common_args='-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null'",
+            f"ansible_ssh_common_args='{' '.join(HOST_KEY_OPTIONS)}'",
         ],
     }
     return "\n".join("\n".join([f"[{name}]", *lines, ""]) for name, lines in sections.items())

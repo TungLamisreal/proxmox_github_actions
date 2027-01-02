@@ -1,10 +1,12 @@
 import json
+import shlex
 import subprocess
 
 import pytest
 
 import app_database
 from meowcloud.config import load_cluster
+from meowcloud.inventory import render
 from meowcloud.state import StateError
 
 CLUSTER = load_cluster()
@@ -17,9 +19,13 @@ class Postgres:
         self.user = self.database = False
         self.changes = []
         self.fail_on = None
+        self.refused, self.commands = set(), []
 
     def __call__(self, command, input, **_):
         host = command[-2].removeprefix("root@")
+        self.commands.append(command)
+        if host in self.refused:
+            return subprocess.CompletedProcess(command, 255, "", "Host key verification failed.")
         if self.fail_on and self.fail_on in input:
             return subprocess.CompletedProcess(command, 3, "", f"STATEMENT: {input}")
         answer = ""
@@ -52,6 +58,21 @@ def test_first_run_creates_the_user_then_the_database(postgres, state):
     assert [sql.split()[:2] for _, sql in postgres.changes] == [["CREATE", "ROLE"], ["CREATE", "DATABASE"]]
     assert settings["db_password"] in postgres.changes[0][1]
     assert (settings["db_host"], settings["db_port"], settings["initialized"]) == ("192.168.150.100", 5432, True)
+
+
+def test_ssh_uses_the_same_host_key_options_as_ansible(postgres, state):
+    app_database.create(state, CLUSTER)
+    shared = next(line for line in render(CLUSTER, 3, 3).splitlines() if line.startswith("ansible_ssh_common_args="))
+    for command in postgres.commands:
+        assert shlex.split(shared)[0].split("=", 1)[1] in shlex.join(command)
+
+
+def test_a_refused_host_key_names_the_machine_and_changes_nothing(postgres, state):
+    postgres.refused = {SECOND}
+    with pytest.raises(app_database.DatabaseError, match=f"SSH to {SECOND} failed") as error:
+        app_database.create(state, CLUSTER)
+    assert f"ssh-keygen -R {SECOND} -f /opt/meowcloud-iac/state/known_hosts" in str(error.value)
+    assert not postgres.changes and not state.exists()
 
 
 def test_changes_go_to_the_current_primary(postgres, state):

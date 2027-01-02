@@ -30,12 +30,16 @@ def elastic_vmids(cluster):
     }
 
 
-def lab_vmids(cluster):
+def lab_addresses(cluster):
     return {
-        vmid(cluster, group, index)
+        vmid(cluster, group, index): address(cluster, group, index)
         for group in FIXED_GROUPS + POOLS
         for index in range(cluster["groups"][group]["max" if group in POOLS else "count"])
     }
+
+
+def lab_vmids(cluster):
+    return set(lab_addresses(cluster))
 
 
 def baseline_capacity(cluster):
