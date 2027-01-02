@@ -1843,7 +1843,21 @@ Các lần sau ─→ key khớp? ─có─→ chạy tiếp
 | `01`, `03` apply | `known_hosts`, máy mới | Apply hỏng sau khi đã xóa key cũ | Terraform báo lỗi | Như bảng lỗi của `terraform-apply`. Lần SSH sau ghi key lại | Tự động |
 | Mọi job | Không | Mất `known_hosts` | Không báo | Mọi máy được ghi lại như lần đầu | Tự động |
 
-Xóa key cũ sau khi đã chắc máy đó đúng, trên CT120:
+**Khi workflow báo `Host key verification failed`,** chủ repo làm tay. Máy do `01`, `03` tạo lại thì không gặp lỗi này. Ví dụ với be-4 (máy 154, `.104`):
+
+1. Xem key thật, trên node đang giữ máy đó. VM database thì dùng `qm guest exec 271 --` thay cho `pct exec 154 --`:
+
+```bash
+pct exec 154 -- ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
+```
+
+2. Xem key mà máy ở IP đó đang đưa ra, trên CT120:
+
+```bash
+ssh-keyscan -t ed25519 192.168.150.104 2>/dev/null | ssh-keygen -lf -
+```
+
+3. Hai fingerprint giống nhau thì xóa key cũ trên CT120 rồi chạy lại workflow. **Khác nhau thì dừng,** không xóa key: máy khác đang dùng IP đó, tìm máy trùng IP trước.
 
 ```bash
 ssh-keygen -R 192.168.150.104 -f /opt/meowcloud-iac/state/known_hosts
