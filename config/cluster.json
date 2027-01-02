@@ -10,8 +10,7 @@
     "vip": "192.168.150.100"
   },
   "ssh": {
-    "guest_key": "/home/github-runner/.ssh/id_ed25519",
-    "pve_key": "/home/github-runner/.ssh/id_ed25519_pve"
+    "guest_key": "/home/github-runner/.ssh/id_ed25519"
   },
   "templates": {
     "storage": "shared-fs",

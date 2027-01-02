@@ -4,6 +4,7 @@ import pytest
 
 import plan_scale_in
 from meowcloud.config import load_cluster
+from meowcloud.proxmox import ProxmoxError
 from meowcloud.runner import CREDENTIALS
 from meowcloud.scaling import LoadError
 
@@ -23,7 +24,7 @@ def run(monkeypatch, tmp_path, *arguments, capacity=CAPACITY, existing=EXISTING,
 
     def guests(path):
         if existing is None:
-            raise OSError("timed out")
+            raise ProxmoxError("timed out")
         return [{"vmid": vmid} for vmid in existing]
 
     def target(cluster, pool, count, query):

@@ -32,7 +32,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/proxmox-node
-      - run: packer build packer/lxc-archives.pkr.hcl
+      - run: python3 scripts/build_containers.py archives
 
   app-template:
     name: "Build the app template"
@@ -42,7 +42,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/proxmox-node
-      - run: packer build packer/lxc-app-template.pkr.hcl
+      - run: python3 scripts/build_containers.py app-template
 
   database-template:
     name: "Build the database template"

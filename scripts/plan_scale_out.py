@@ -6,7 +6,7 @@ from pathlib import Path
 from meowcloud.capacity import RequestError, checked_counts, machines_between, requested_count, require_recorded_machines
 from meowcloud.config import POOLS, load_cluster
 from meowcloud.placement import PlacementError, choose_nodes, measure_nodes
-from meowcloud.proxmox import api_get, select_app_template
+from meowcloud.proxmox import ProxmoxError, api_get, select_app_template
 from meowcloud.runner import STATE_DIRECTORY, missing_credentials, stop_on
 from meowcloud.state import StateError, read_json, write_json_atomic
 
@@ -61,7 +61,7 @@ def main():
     cluster = load_cluster()
     try:
         outputs = plan(cluster, read_json(args.recorded), args.recorded, vars(args))
-    except (StateError, RequestError, PlacementError, OSError) as error:
+    except (StateError, RequestError, PlacementError, ProxmoxError) as error:
         stop_on([f"Nothing was created. {error}"])
     if outputs["vmids"]:
         write_json_atomic(args.output, {**json.loads(outputs["capacity"]), **{name: outputs[name] for name in ("template_vmid", "template_node")}})

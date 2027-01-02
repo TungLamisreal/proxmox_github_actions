@@ -14,7 +14,7 @@ from meowcloud.state import StateError
 def check_runner(cluster):
     yield from running_autoscaler()
     guest_key = cluster["ssh"]["guest_key"]
-    yield from missing_files(guest_key, f"{guest_key}.pub", cluster["ssh"]["pve_key"], VAULT_PASSWORD_FILE)
+    yield from missing_files(guest_key, f"{guest_key}.pub", VAULT_PASSWORD_FILE)
     if not os.access(STATE_DIRECTORY, os.W_OK):
         yield f"{STATE_DIRECTORY} is missing or not writable."
 

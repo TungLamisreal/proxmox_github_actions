@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
-import json
-
 from meowcloud.config import ETCD_MEMBERS, load_cluster, vmid
-from meowcloud.proxmox import run_on_host
+from meowcloud.proxmox import api_get
 from meowcloud.runner import (
-    STATE_DIRECTORY, VAULT_PASSWORD_FILE, missing_credentials, missing_files, stop_on)
+    CREDENTIALS, STATE_DIRECTORY, VAULT_PASSWORD_FILE, missing_credentials, missing_files, stop_on)
 
 
 def check_members(cluster, machines):
@@ -24,12 +22,11 @@ def check_members(cluster, machines):
 def main():
     cluster = load_cluster()
     problems = [
-        *missing_files(cluster["ssh"]["guest_key"], cluster["ssh"]["pve_key"], VAULT_PASSWORD_FILE,
-                       STATE_DIRECTORY / "autoscale.tfvars.json"),
-        *missing_credentials(["POSTGRES_REPLICATION_PASSWORD"]),
+        *missing_files(cluster["ssh"]["guest_key"], VAULT_PASSWORD_FILE, STATE_DIRECTORY / "autoscale.tfvars.json"),
+        *missing_credentials([*CREDENTIALS, "POSTGRES_REPLICATION_PASSWORD"]),
     ]
     stop_on(problems)
-    resources = json.loads(run_on_host("pvesh", "get", "/cluster/resources", "--type", "vm", "--output-format", "json"))
+    resources = api_get("/cluster/resources?type=vm")
     stop_on(list(check_members(cluster, {resource["vmid"]: resource for resource in resources})))
     print("Ready to install the database cluster.")
 

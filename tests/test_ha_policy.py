@@ -1,5 +1,4 @@
-import json
-import shlex
+from urllib.parse import urlencode
 
 import pytest
 
@@ -20,28 +19,27 @@ class Proxmox:
         self.writes = []
         self.lost = None
 
-    def __call__(self, program, action, path, *options):
-        assert program == "pvesh"
-        if action == "get":
-            items = {"/cluster/status": self.status, "/cluster/ha/rules": list(self.rules.values()),
-                     "/cluster/ha/resources": list(self.services.values())}[path]
-            return json.dumps(items)
-        self.writes.append(shlex.join([action, path, *options]))
+    def __call__(self, method, path, values=None):
+        if method == "GET":
+            return {"/cluster/status": self.status, "/cluster/ha/rules": list(self.rules.values()),
+                    "/cluster/ha/resources": list(self.services.values())}[path]
+        self.writes.append(f"{method} {path} {urlencode(values or {}, safe=':')}")
         if self.lost and self.lost in self.writes[-1]:
-            return ""
-        values = {name.removeprefix("--"): value for name, value in zip(options[::2], options[1::2])}
+            return
         items, key = (self.rules, "rule") if "/rules" in path else (self.services, "sid")
-        if action == "create":
-            items[values[key]] = values
+        if method == "POST":
+            items[values[key]] = dict(values)
         else:
+            assert method == "DELETE"
             del items[path.rsplit("/", 1)[1]]
-        return ""
 
 
 @pytest.fixture
 def lab(monkeypatch):
     proxmox = Proxmox()
-    monkeypatch.setattr(ha_policy, "run_on_host", proxmox)
+    monkeypatch.setattr(ha_policy, "api_request", proxmox)
+    monkeypatch.setattr(ha_policy, "api_get", lambda path: proxmox("GET", path))
+    monkeypatch.setattr(ha_policy, "missing_credentials", list)
     monkeypatch.setattr(ha_policy, "terraform_machines", lambda: {121: False, 141: False, 142: False, 271: False, 272: False})
 
     def run(mode):
@@ -69,7 +67,7 @@ def test_new_services_never_start_machines_by_themselves(lab):
     assert OWNED < lab.services.keys()
     for sid in OWNED:
         service = lab.services[sid]
-        assert (service["state"], service["failback"], service["auto-rebalance"]) == ("ignored", "0", "0")
+        assert (service["state"], service["failback"], service["auto-rebalance"]) == ("ignored", 0, 0)
     assert {name: ha_policy.rule_members(rule) for name, rule in lab.rules.items()} == EXPECTED
 
 
@@ -153,8 +151,14 @@ def test_change_that_did_not_stick_is_reported(lab, capsys, mode, lost):
     assert f"{lost} is not in the requested state" in capsys.readouterr().out
 
 
-def test_failed_command_is_reported_without_a_traceback(lab, monkeypatch, capsys):
-    def fail(*_):
-        raise ProxmoxError("ssh failed")
-    monkeypatch.setattr(ha_policy, "run_on_host", fail)
-    assert "ssh failed" in refused(lab, capsys)
+def test_refused_request_is_reported_without_a_traceback(lab, monkeypatch, capsys):
+    def refuse(method, path, values):
+        raise ProxmoxError(f"{method} {path} failed: 403")
+    monkeypatch.setattr(ha_policy, "api_request", refuse)
+    assert "POST /cluster/ha/resources failed: 403" in refused(lab, capsys)
+
+
+def test_missing_token_stops_before_proxmox_is_asked(lab, monkeypatch, capsys):
+    monkeypatch.setattr(ha_policy, "missing_credentials", lambda: ["token is not set."])
+    monkeypatch.setattr(ha_policy, "api_get", lambda path: pytest.fail(path))
+    assert "token is not set." in refused(lab, capsys)

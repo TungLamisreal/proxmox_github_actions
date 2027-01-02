@@ -23,7 +23,7 @@ def existing_machines(templates, guests, names):
 def check(cluster):
     templates = cluster["templates"]
     guest_key = cluster["ssh"]["guest_key"]
-    yield from missing_files(guest_key, f"{guest_key}.pub", cluster["ssh"]["pve_key"])
+    yield from missing_files(guest_key, f"{guest_key}.pub")
     if not shutil.which("packer"):
         yield "Packer is not installed on the runner."
     health = api_get("/cluster/ceph/status")["health"]["status"]

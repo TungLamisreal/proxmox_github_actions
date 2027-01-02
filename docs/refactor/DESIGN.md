@@ -45,7 +45,7 @@ Hệ quả: GitHub Actions Ubuntu là nơi kiểm chứng chính, không phải 
 ```
 Prometheus → Alertmanager (CT121) → webhook :5000 (CT120) → dispatch 03 / 04
 
-00 Packer → một template app, một template database, bốn file nén
+00 Proxmox API + Packer → một template app, một template database, bốn file nén
 01 Terraform + Ansible ─┬─ ghi terraform.tfstate, autoscale.tfvars.json, inventory.ini
                         └─ ghi app-release.json, meowcrud.json
 06 bootstrap-ha ── đọc inventory.ini ── ghi meowcrud.json (db_host = VIP), etcd PKI
@@ -128,15 +128,10 @@ Những phụ thuộc vẫn giữ: 06 cần DB do 01 tạo; 05, 03 và 04 cần 
 
 ### SSH key
 
-Hiện một key trên CT120 vào được root của cả máy ảo lẫn Proxmox host. Bản mới tách theo đích:
+CT120 chỉ giữ một key, `id_ed25519`, và key này chỉ vào được máy khách. Workflow không SSH vào node Proxmox; mọi việc trên node đi qua API bằng token có quyền tối thiểu (xem PR 16 và PR 16c trong PLAN).
 
-| Key trên CT120 | Mở được | Ghi chú |
-|---|---|---|
-| `id_ed25519` (key hiện có) | Máy ảo | Giữ nguyên, vì public key đã nằm trong template app |
-| `id_ed25519_pve` (key mới) | Proxmox host | Chỉ nhận từ `192.168.150.20`; không đưa lên GitHub secret |
-
-- Key cũ được gỡ khỏi Proxmox ở PR 16, khi mọi workflow đã dùng key mới.
-- Tách key không bảo vệ được nếu CT120 bị chiếm, vì cả hai key đều ở đó. Lớp chặn chính vẫn là yêu cầu duyệt workflow của người ngoài.
+- Key riêng cho Proxmox (`id_ed25519_pve`, có từ L1) được gỡ ở bước cuối của L6.
+- CT120 bị chiếm thì các máy khách vẫn mất theo, vì guest key, token và mật khẩu Vault đều ở đó. Lớp chặn chính vẫn là yêu cầu duyệt workflow của người ngoài.
 
 ## 4. Cấu trúc đích
 
