@@ -84,10 +84,10 @@ jobs:
       APP_RELEASE: ${{ needs.build.outputs.release }}
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/proxmox-node
       - uses: ./.github/actions/ansible-env
       - name: Require Proxmox to have exactly the recorded machines
         env:
-          TF_VAR_proxmox_api_url: ${{ secrets.PROXMOX_API_URL }}
           TF_VAR_proxmox_api_token_id: ${{ secrets.PROXMOX_API_TOKEN_ID }}
           TF_VAR_proxmox_api_token_secret: ${{ secrets.PROXMOX_API_TOKEN_SECRET }}
         run: python3 scripts/check_machines.py --recorded "$CAPACITY"

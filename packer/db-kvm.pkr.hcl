@@ -7,7 +7,7 @@ packer {
   }
 }
 
-variable "proxmox_api_url" {
+variable "proxmox_host" {
   type = string
 }
 
@@ -27,7 +27,7 @@ locals {
 }
 
 source "proxmox-clone" "database" {
-  proxmox_url              = var.proxmox_api_url
+  proxmox_url              = "https://${var.proxmox_host}:8006/api2/json"
   username                 = var.proxmox_api_token_id
   token                    = var.proxmox_api_token_secret
   insecure_skip_tls_verify = true

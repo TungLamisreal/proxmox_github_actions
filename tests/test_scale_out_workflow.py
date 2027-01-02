@@ -105,3 +105,8 @@ def test_a_cleaned_up_run_still_ends_red(situation, required):
     assert runs("always() && (" + require["if"] + ")", **situation) is required
     assert runs("always() && (" + notice["if"] + ")", **situation) is not required
     assert require["run"].split("--required ")[1].split() == ["create", "configure", "verify"]
+
+
+def test_load_balancers_are_returned_even_when_proxmox_does_not_answer():
+    playbooks = [index for index, step in enumerate(JOBS["cleanup"]["steps"]) if "--limit loadbalancers" in step.get("run", "")]
+    assert playbooks[-1] < steps("cleanup", "proxmox-node")[0] < steps("cleanup", "terraform-apply")[0]

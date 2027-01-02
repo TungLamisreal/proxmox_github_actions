@@ -52,9 +52,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
-      TF_VAR_proxmox_api_url: https://127.0.0.1:1/
+      TF_VAR_proxmox_host: 127.0.0.1
       TF_VAR_proxmox_api_token_secret: 00000000-0000-0000-0000-000000000000
-      TF_VAR_ssh_private_key_path: /tmp/ci-key
       TF_VAR_ssh_public_key_path: /tmp/ci-key.pub
       TF_VAR_template_node: node2
       TF_VAR_template_vmid: "9101"
@@ -110,7 +109,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
-      PKR_VAR_proxmox_api_url: https://127.0.0.1:1/api2/json
+      PKR_VAR_proxmox_host: 127.0.0.1
       PKR_VAR_proxmox_api_token_id: root@pam!ci
       PKR_VAR_proxmox_api_token_secret: 00000000-0000-0000-0000-000000000000
     steps:

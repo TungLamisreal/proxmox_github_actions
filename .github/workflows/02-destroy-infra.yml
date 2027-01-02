@@ -23,7 +23,6 @@ permissions:
   contents: read
 
 env:
-  TF_VAR_proxmox_api_url: ${{ secrets.PROXMOX_API_URL }}
   TF_VAR_proxmox_api_token_id: ${{ secrets.PROXMOX_API_TOKEN_ID }}
   TF_VAR_proxmox_api_token_secret: ${{ secrets.PROXMOX_API_TOKEN_SECRET }}
 
@@ -34,6 +33,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/proxmox-node
       - name: Check the request, the backup and the runner
         env:
           CONFIRM: ${{ inputs.confirm }}
@@ -52,6 +52,7 @@ jobs:
       TF_VAR_template_node: unused
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/proxmox-node
       - run: python3 scripts/write_baseline_capacity.py --output "$RUNNER_TEMP/capacity.json"
       - uses: ./.github/actions/terraform-apply
         with:
@@ -68,6 +69,7 @@ jobs:
       TF_VAR_database_template_node: unused
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/proxmox-node
       - name: Remove high availability rules
         run: python3 scripts/ha_policy.py --mode remove
       - id: destroy
@@ -93,6 +95,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/proxmox-node
       - run: python3 scripts/destroy_db_rbd_recovery.py --mode verify-clean
       - run: python3 scripts/clear_cluster_state.py
 

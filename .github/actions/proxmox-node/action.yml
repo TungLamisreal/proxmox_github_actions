@@ -1,0 +1,7 @@
+name: Select a Proxmox node
+description: Choose the first node that can be used and send every later step of this job to it
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: python3 scripts/select_proxmox_node.py --github-env "$GITHUB_ENV"

@@ -10,14 +10,14 @@ from meowcloud.config import load_cluster
 PLAYBOOK = Path(__file__).resolve().parents[1] / "ansible/playbooks/deploy/security.yml"
 
 
-def forwarders(tmp_path, cluster, *options):
+def forwarders(tmp_path, cluster, *options, variable="ansible_host"):
     register = next(play for play in yaml.safe_load(PLAYBOOK.read_text(encoding="utf-8")) if play["hosts"] == "localhost")
     report = {
         "hosts": "localhost", "gather_facts": False,
         "tasks": [{"ansible.builtin.copy": {
             "dest": str(tmp_path / "forwarders.json"),
-            "content": "{{ dict(names | zip(names | map('extract', hostvars, 'ansible_host'))) | to_json }}",
-        }, "vars": {"names": "{{ groups.meow_pve_security_forwarders | default([]) }}"}}],
+            "content": "{{ dict(names | zip(names | map('extract', hostvars, variable))) | to_json }}",
+        }, "vars": {"variable": variable, "names": "{{ groups.meow_pve_security_forwarders | default([]) }}"}}],
     }
     playbook = tmp_path / PLAYBOOK.relative_to(PLAYBOOK.parents[3])
     playbook.parent.mkdir(parents=True)
@@ -40,3 +40,16 @@ def test_every_node_of_cluster_json_forwards_its_firewall_log(tmp_path):
 
 def test_nodes_are_left_alone_by_default(tmp_path):
     assert forwarders(tmp_path, load_cluster()) == {}
+
+
+def test_forwarders_trust_only_the_host_keys_of_the_repository(tmp_path):
+    enabled = ("-e", "security_install_pve_forwarders=true")
+    checking = forwarders(tmp_path / "checking", load_cluster(), *enabled, variable="ansible_host_key_checking")
+    arguments = forwarders(tmp_path / "arguments", load_cluster(), *enabled, variable="ansible_ssh_args")
+    assert set(checking.values()) == {True}
+    for value in arguments.values():
+        result = subprocess.run(["ssh", "-G", *value.split(), "192.0.2.1"], capture_output=True, text=True, check=True)
+        options = dict(line.split(" ", 1) for line in result.stdout.splitlines() if " " in line)
+        assert options["stricthostkeychecking"] == "true"
+        assert Path(options["userknownhostsfile"]).resolve() == tmp_path / "arguments/config/known_hosts"
+        assert options["globalknownhostsfile"] == "/dev/null"
