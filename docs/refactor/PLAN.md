@@ -89,6 +89,7 @@
 | | 14c | SSH thẳng vào IP riêng của node, tách từ PR 16 | Xong, đã merge PR 83 |
 | | 15 | **Workflow 00**: tạo bộ template mới cạnh bộ cũ | Xong (PR 84), `00`, `01`, `03`, `04` xanh trên lab |
 | | 16 | Siết quyền truy cập Proxmox | Đang làm trên branch `rebuild-proxmox-access` |
+| | 16c | Bỏ SSH root vào Proxmox, chỉ dùng API | Đang làm trên branch `rebuild-proxmox-without-root` |
 | | 16b | Kiểm tra SSH host key của máy khách → lab L6 | Chưa làm |
 | | 17 | Dọn dẹp và tài liệu | Chưa làm |
 
@@ -1720,7 +1721,7 @@ File nén `v3`: base 166 MB, LB 172 MB, tunnel 186 MB, observer 862 MB (bản `v
 
 **Giới hạn**
 
-- CT120 vẫn giữ key SSH root vào Proxmox vì `00`, HA và phần dọn đĩa cần nó. Token mới giảm thiệt hại khi lộ token, không giảm khi mất CT120.
+- CT120 vẫn giữ key SSH root vào Proxmox vì `00`, HA và phần dọn đĩa cần nó. Token mới giảm thiệt hại khi lộ token, không giảm khi mất CT120. PR 16c xử lý phần này.
 - Packer không có tùy chọn kiểm tra host key cho hai bản build LXC. Bước chọn node đã kiểm tra node đó ngay trước khi build, nhưng kết nối của Packer thì không được kiểm tra. Hai bản build không gửi secret.
 - Token mới vẫn xóa được mọi máy trừ CT120 và 9000, kể cả các template. Muốn hẹp hơn phải cấp quyền theo từng số máy, mà Proxmox lại xóa quyền đó mỗi lần máy bị xóa.
 - Mất một node thì `00`, `01`, `03` vẫn dừng vì cần đủ node (xem mục thêm máy khi đang thiếu một node).
@@ -1734,6 +1735,74 @@ File nén `v3`: base 166 MB, LB 172 MB, tunnel 186 MB, observer 862 MB (bản `v
 - Ba node cùng giữ `.49`: firewall của node không có luật cho VRRP. Thêm một luật, chủ repo duyệt riêng.
 
 **Xong khi:** CI xanh, mọi nhánh lỗi trên có test bằng lỗi giả lập, và lệnh cho L6 đã soạn.
+
+### PR 16c: Bỏ SSH root vào Proxmox
+
+**Lý do:** sau PR 16, token chỉ có quyền tối thiểu nhưng CT120 vẫn giữ một key vào root của cả ba node. Ai chiếm được CT120 thì bỏ qua token và dùng key đó. PR này làm cho workflow không cần key nữa, để chủ repo gỡ nó sau L6.
+
+```
+Trước:  workflow ─ API, token tối thiểu ─→ Proxmox
+                 └ SSH root ────────────→ cả ba node
+
+Sau:    workflow ─ API, token tối thiểu ─→ Proxmox
+                 └ SSH guest key ───────→ chỉ container đang dựng
+```
+
+**Việc nào đang dùng SSH root, và thay bằng gì**
+
+| Việc | Trước | Sau |
+|---|---|---|
+| Kiểm tra quorum khi chọn node | `pvesh get` | `GET /cluster/status` |
+| `06` xem ba thành viên etcd ở ba node | `pvesh get` | `GET /cluster/resources` |
+| `01`, `02` thêm và gỡ luật HA | `pvesh create`, `delete` | `POST`, `DELETE /cluster/ha/...` |
+| `02` liệt kê và gỡ tham chiếu đĩa hỏng | `rbd ls`, `pvesh set` | Danh sách của storage, `PUT .../config` |
+| `00` dựng 4 archive và template 9110 | `pct` trên node, qua Packer | API tạo container, SSH thẳng vào container, upload archive qua API |
+
+Hai file Packer của LXC dùng nguồn `null`, tức là chỉ mượn Packer để chép file và chạy lệnh qua SSH. Chúng và ba script `build-*.sh` được thay bằng `scripts/build_containers.py`. Packer vẫn dựng template database.
+
+**`00` dựng một archive**
+
+```
+API tạo 997, kèm guest key ─→ đọc fingerprint SSH trong log tạo máy ─→ bật, chờ IP
+   ─→ SSH host key đúng fingerprint? ─không─→ xóa 997, dừng
+              │ có
+   chạy script ─→ role gate ─→ dọn sạch rồi tar về CT120 trong một phiên SSH ─→ upload kèm SHA-256 ─→ xóa 997
+```
+
+- Proxmox tạo host key cho container và in fingerprint vào log. Runner đọc log đó qua TLS, nên biết chắc đang SSH vào đúng container vừa tạo.
+- Dọn dẹp và đóng gói nằm trong một phiên SSH, vì bước dọn xóa host key nên không mở phiên mới được.
+- Archive không chứa `/root/.ssh`. Template 9110 chỉ chứa guest key như trước.
+
+**Hai quyền thêm cho token**
+
+| Quyền | Ở đâu | Để làm gì | Không cho phép |
+|---|---|---|---|
+| `Sys.Console` | `/`, không lan xuống dưới | Proxmox đòi quyền này khi ghi cấu hình HA | Mở shell của node: shell cần quyền này ở `/nodes/<node>` |
+| `Datastore.AllocateTemplate` | `shared-fs` | Upload archive | Xóa ổ đĩa, backup |
+
+**Xử lý lỗi**
+
+| Job | Thay đổi gì | Lỗi có thể gặp | Phát hiện bằng gì | Phương án | Tự động hay thủ công |
+|---|---|---|---|---|---|
+| `00` archives | 997, file archive | Số 997 đã có máy | API từ chối tạo | Fail-closed, không đụng máy đó | Thủ công |
+| `00` archives, app-template | 997 hoặc 9110 | Script lỗi, không có IP, sai host key | Job đỏ | Bù trừ: xóa đúng container vừa tạo | Tự động |
+| `00` archives | File archive | File hỏng khi truyền | Proxmox so SHA-256 trước khi ghi | Fail-closed, file cũ còn nguyên | Tự động |
+| `00` archives | File archive | Node lỗi đúng lúc ghi vào `shared-fs` | Task upload báo lỗi | File cũ đã mất. Chạy lại `00` | Thủ công |
+| `00` app-template | 9110 | Không thành template trong 2 phút | Job đỏ | Bù trừ: xóa 9110 | Tự động |
+| `00` cả hai | Container dở | Không xóa được | Log nêu số máy | Xóa tay | Thủ công |
+| `01` HA | Cấu hình HA | 403 hoặc ghi không dính | Đọc lại sau khi ghi | Fail-closed, chạy lại được | Thủ công |
+| `02` gỡ tham chiếu đĩa | Cấu hình 271, 272 | 403, hoặc đĩa chưa bị gỡ | Đọc lại cấu hình | Fail-closed, không thử destroy lần hai | Thủ công |
+
+**Giới hạn**
+
+- Trước đây archive được ghi ra file tạm rồi đổi tên. API chỉ ghi đè, không đổi tên được, nên lỗi đúng lúc ghi làm mất file cũ. File này dựng lại được bằng `00`.
+- CT120 vẫn giữ token, guest key và mật khẩu Vault. Chiếm được CT120 vẫn xóa được máy của lab, nhưng không còn vào được root của Proxmox, CT120 và 9000 không bị token sửa.
+- API ẩn ổ đĩa của máy mà token không có quyền. Với token này chỉ có 120 và 9000, cả hai không thuộc lab.
+- Playbook cài bộ chuyển log firewall của node (`security_install_pve_forwarders`, mặc định tắt) vẫn cần SSH root. Chủ repo tự chạy với key của mình qua `-e security_pve_key=...`; không workflow nào gọi nó. `config/known_hosts` chỉ còn phục vụ playbook này.
+
+**Cách thử:** unit test với API và SSH giả cho mọi nhánh lỗi ở bảng trên. CI chạy `00` thật trên container Debian có systemd, với API Proxmox giả: dựng đủ 4 archive, khởi động máy từ archive vừa dựng, rồi dựng template app. Quyền của token và LXC thật chỉ thử được ở L6.
+
+**Xong khi:** `git grep` không còn SSH root trong workflow và script, CI xanh, lệnh L6 đã cập nhật. Gỡ key `github-runner@pve` là bước cuối của L6.
 
 ### PR 17: Dọn dẹp và tài liệu
 
