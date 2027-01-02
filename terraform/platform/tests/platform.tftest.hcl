@@ -1,6 +1,8 @@
 mock_provider "proxmox" {}
 
 variables {
+  proxmox_host             = "192.0.2.1"
+  proxmox_api_token_id     = "ci@pve!ci"
   proxmox_api_token_secret = "test"
   ssh_public_key_path      = "tests/fixtures/public_key.txt"
   database_template_node   = "node1"

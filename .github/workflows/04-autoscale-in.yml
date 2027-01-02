@@ -25,7 +25,6 @@ permissions:
 
 env:
   CAPACITY: /opt/meowcloud-iac/state/autoscale.tfvars.json
-  TF_VAR_proxmox_api_url: ${{ secrets.PROXMOX_API_URL }}
   TF_VAR_proxmox_api_token_id: ${{ secrets.PROXMOX_API_TOKEN_ID }}
   TF_VAR_proxmox_api_token_secret: ${{ secrets.PROXMOX_API_TOKEN_SECRET }}
 
@@ -40,6 +39,7 @@ jobs:
       hosts: ${{ steps.plan.outputs.hosts }}
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/proxmox-node
       - uses: ./.github/actions/ansible-env
       - name: Choose the machines with the highest numbers
         id: plan
@@ -99,6 +99,7 @@ jobs:
       TF_VAR_template_node: unused
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/proxmox-node
       - name: Find the machines that still exist
         id: plan
         run: >-
@@ -185,6 +186,7 @@ jobs:
       HOSTS: ${{ needs.check.outputs.hosts }}
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/proxmox-node
       - uses: ./.github/actions/ansible-env
       - run: python3 scripts/check_machines.py --recorded "$CAPACITY"
       - run: python3 scripts/render_inventory.py --capacity "$CAPACITY" --output ansible/inventory.ini

@@ -1,3 +1,7 @@
+variable "proxmox_host" {
+  type = string
+}
+
 locals {
   cluster   = jsondecode(file("../config/cluster.json"))
   templates = local.cluster.templates
@@ -6,7 +10,7 @@ locals {
 
 source "null" "proxmox" {
   communicator         = "ssh"
-  ssh_host             = local.cluster.network.node_addresses[local.cluster.nodes[0]]
+  ssh_host             = var.proxmox_host
   ssh_username         = "root"
   ssh_private_key_file = local.cluster.ssh.pve_key
 }

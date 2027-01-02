@@ -52,9 +52,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
-      TF_VAR_proxmox_api_url: https://127.0.0.1:1/
+      TF_VAR_proxmox_host: 127.0.0.1
+      TF_VAR_proxmox_api_token_id: ci@pve!ci
       TF_VAR_proxmox_api_token_secret: 00000000-0000-0000-0000-000000000000
-      TF_VAR_ssh_private_key_path: /tmp/ci-key
       TF_VAR_ssh_public_key_path: /tmp/ci-key.pub
       TF_VAR_template_node: node2
       TF_VAR_template_vmid: "9101"
@@ -110,8 +110,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
-      PKR_VAR_proxmox_api_url: https://127.0.0.1:1/api2/json
-      PKR_VAR_proxmox_api_token_id: root@pam!ci
+      PKR_VAR_proxmox_host: 127.0.0.1
+      PKR_VAR_proxmox_api_token_id: ci@pve!ci
       PKR_VAR_proxmox_api_token_secret: 00000000-0000-0000-0000-000000000000
     steps:
       - uses: actions/checkout@v4
@@ -126,11 +126,41 @@ jobs:
           done
       - run: packer fmt -check -diff packer
       - run: packer init packer/db-kvm.pkr.hcl
+        env:
+          PACKER_GITHUB_API_TOKEN: ${{ github.token }}
       - name: Validate every file
         run: |
           for file in packer/*.pkr.hcl; do
             packer validate "$file"
           done
+
+  proxmox-access:
+    name: "Access to Proxmox"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      TF_VAR_proxmox_api_token_id: ci@pve!ci
+      TF_VAR_proxmox_api_token_secret: 00000000-0000-0000-0000-000000000000
+      TF_VAR_database_template_node: node1
+      PKR_VAR_proxmox_api_token_id: ci@pve!ci
+      PKR_VAR_proxmox_api_token_secret: 00000000-0000-0000-0000-000000000000
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.16.6"
+          terraform_wrapper: false
+      - uses: hashicorp/setup-packer@v3
+        with:
+          version: "1.16.2"
+      - run: bash tests/proxmox_access.sh
+        env:
+          PACKER_GITHUB_API_TOKEN: ${{ github.token }}
+      - name: Validate the machines that test a new token
+        run: |
+          terraform -chdir=tests/proxmox_token fmt -check -diff
+          terraform -chdir=tests/proxmox_token init -input=false
+          terraform -chdir=tests/proxmox_token validate -no-color
 
   ansible:
     name: "Ansible syntax"
@@ -201,7 +231,7 @@ jobs:
   summary:
     name: "CI summary"
     if: always()
-    needs: [unit, terraform, terraform-apply, packer, ansible, lint, database-cluster, rolling-release]
+    needs: [unit, terraform, terraform-apply, packer, proxmox-access, ansible, lint, database-cluster, rolling-release]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
@@ -211,4 +241,4 @@ jobs:
           RESULTS: ${{ toJSON(needs) }}
         run: >-
           python3 scripts/workflow_summary.py --results "$RESULTS"
-          --required unit terraform terraform-apply packer ansible lint database-cluster rolling-release
+          --required unit terraform terraform-apply packer proxmox-access ansible lint database-cluster rolling-release

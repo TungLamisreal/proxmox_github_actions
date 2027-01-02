@@ -4,6 +4,17 @@ const assert = require('node:assert/strict');
   const browser = await chromium.launch({headless:true});
   const page = await browser.newPage({locale:'en-US',viewport:{width:920,height:940}});
   const errors = [];
+  const settlesInside = async (name, width, height) => {
+    const deadline = Date.now() + 10000;
+    let bounds;
+    do {
+      bounds = await page.getByText(name,{exact:true}).boundingBox();
+      if (bounds && bounds.x + bounds.width < width && bounds.y + bounds.height < height) return;
+      await page.waitForTimeout(250);
+    } while (Date.now() < deadline);
+    await page.screenshot({path:'/tmp/meow-dashboard.png',fullPage:true});
+    assert.fail(`${name} outside ${width}x${height} viewport: ${JSON.stringify(bounds)}`);
+  };
   page.on('pageerror', e => { errors.push(e.message); console.log('PAGEERROR', e.message); });
   page.on('console', async msg => { if (msg.type() === 'error') {
     console.log('CONSOLE', msg.text());
@@ -24,19 +35,13 @@ const assert = require('node:assert/strict');
   for (const pool of ['Backend','Frontend']) await page.getByTestId('meow-running-' + pool).filter({hasText:/^5$/}).waitFor({timeout:30000});
   const scroll = page.getByTestId('meow-log-scroll');
   assert(await scroll.evaluate(e => e.scrollHeight > e.clientHeight), 'Long log scrolls within panel');
-  for (const name of ['backend-05','frontend-05']) {
-    const bounds = await page.getByText(name,{exact:true}).boundingBox();
-    assert(bounds.y + bounds.height < 940, name + ' outside half-screen viewport');
-  }
+  for (const name of ['backend-05','frontend-05']) await settlesInside(name, 920, 940);
   await scroll.evaluate(e => e.scrollTop = e.scrollHeight);
   await page.waitForTimeout(12000);
   assert.equal(await scroll.evaluate(e => e.scrollTop), 0, 'Refresh returns to newest logs');
   await page.setViewportSize({width:820,height:940});
   await page.waitForTimeout(1000);
-  for (const name of ['backend-05','frontend-05']) {
-    const bounds = await page.getByText(name,{exact:true}).boundingBox();
-    assert(bounds.y + bounds.height < 940 && bounds.x + bounds.width < 820, name + ' outside 820px viewport');
-  }
+  for (const name of ['backend-05','frontend-05']) await settlesInside(name, 820, 940);
   await page.screenshot({path:'/tmp/meow-dashboard.png',fullPage:true});
   await page.route('**/api/datasources/proxy/uid/meow-journal/**', route => route.fulfill({status:503,contentType:'application/json',body:'{"error":"fixture unavailable"}'}));
   await page.reload();

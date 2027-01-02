@@ -88,7 +88,8 @@
 | | 14b | Giữ sẵn kết nối: Nginx → backend → database, rồi đo lại CPU của LB | Đã đo trên cụm (PR 79, 80). Thêm máy dưới tải thật đã đạt (PR 81); bớt máy lộ lỗi `04` đợi nhầm kết nối database, đã sửa (PR 82) và chạy tay `04` xanh trên cụm. Còn vòng lặp tự gọi `04` với bản sửa |
 | | 14c | SSH thẳng vào IP riêng của node, tách từ PR 16 | Xong, đã merge PR 83 |
 | | 15 | **Workflow 00**: tạo bộ template mới cạnh bộ cũ | Xong (PR 84), `00`, `01`, `03`, `04` xanh trên lab |
-| | 16 | Siết quyền truy cập Proxmox → lab L6 | Chưa làm |
+| | 16 | Siết quyền truy cập Proxmox | Đang làm trên branch `rebuild-proxmox-access` |
+| | 16b | Kiểm tra SSH host key của máy khách → lab L6 | Chưa làm |
 | | 17 | Dọn dẹp và tài liệu | Chưa làm |
 
 PR 1 và 2 đã chi tiết tới từng bước. PR 3–17 chốt phạm vi, interface và test; các bước được viết thêm vào đây và duyệt khi bắt đầu PR đó, vì chúng phụ thuộc kết quả các PR trước.
@@ -1675,15 +1676,64 @@ File nén `v3`: base 166 MB, LB 172 MB, tunnel 186 MB, observer 862 MB (bản `v
 
 ### PR 16: Siết quyền truy cập Proxmox
 
-**Lý do:** đang dùng token `root@pam`, tắt kiểm tra TLS và SSH host key; key cũ còn vào được Proxmox.
-**Thứ tự:** gỡ key cũ khỏi Proxmox, SSH known_hosts, TLS với CA của PVE, rồi user và token riêng. Mỗi phần một commit.
-**Kiểm tra trước khi gỡ key:** `git grep` không còn lệnh nào dùng `id_ed25519` để vào Proxmox, và 00, 01, 02, 06 đã chạy với key mới. Giữ một phiên root đang mở trên Proxmox trong lúc gỡ.
-**Rủi ro:** Proxmox có thể chỉ cho `root@pam` đặt một số tùy chọn LXC. Đọc tài liệu và thử một LXC trước. Nếu không được, giữ token và ghi rõ giới hạn.
-**Chủ repo tự làm:** tạo user, token và GitHub secret.
+**Lý do:** mọi workflow đang dùng token `root@pam`, tắt kiểm tra TLS và tin host key lạ ở lần đầu; key cũ vẫn vào được root của cả ba node.
 
-**Đã tách ra:** lỗi cả ba node cùng giữ địa chỉ quản trị `pve_api`, phát hiện ở lab L4, chuyển sang PR 14c (SSH thẳng vào IP riêng của node). Không tắt kiểm tra khóa.
+**Bốn phần, mỗi phần một commit**
 
-**Kéo theo:** token mới phải đủ quyền để `00` tạo máy và chuyển thành template. Vì vậy L6 chạy lại `00`.
+| Phần | Thay đổi | Cách thử |
+|---|---|---|
+| 1 | Gỡ key cũ `id_ed25519` khỏi Proxmox, chỉ còn `id_ed25519_pve`. Không đổi code | Key cũ bị từ chối, key mới vào được cả ba node |
+| 2 | Đầu mỗi job chọn một node còn dùng được. SSH chỉ tin host key trong `config/known_hosts`. Bỏ khối `ssh` của Terraform | Unit test, và CI dựng sshd thật: host key sai thì dừng |
+| 3 | Bật kiểm tra TLS ở `proxmox.py`, Packer và hai root Terraform. CT120 tin CA của PVE | CI dựng server HTTPS giả: CA lạ hoặc sai tên thì dừng, token chưa bị gửi đi |
+| 4 | User `meowcloud@pve` và token riêng, bỏ mặc định `root@pam!iac-token` | Lab: LXC tạm 998 và một bản clone của 9011 |
+
+**Chọn node**
+
+```
+Đầu mỗi job: node1 dùng được? ─có─→ cả job dùng node1
+                  │ không
+             node2 ... node cuối ─không─→ dừng, chưa đổi gì
+```
+
+- Dùng được nghĩa là: web service trả lời với chứng chỉ đúng, SSH vào được với host key đúng, và node còn trong nhóm đa số (quorum).
+- Danh sách lấy từ `cluster.json`. Thêm node thì thêm địa chỉ ở đó và host key trong `config/known_hosts`.
+- Không dùng `pve_api` (`.49`): chứng chỉ của node không có địa chỉ này, và cả ba node đang cùng giữ nó. Địa chỉ này vẫn phục vụ web Proxmox qua Cloudflare.
+- Không dùng chứng chỉ tự cấp: chứng chỉ mặc định của từng node được Proxmox tự gia hạn, và vẫn do CA cũ ký.
+
+**Kết quả khảo sát, 2027-01-02**
+
+- `authorized_keys` là một file chung trong `/etc/pve`. Workflow dùng key cũ lần cuối ngày 2026-12-27 lúc 04:11; sau đó `00`, `01`, `02`, `06` đều đã xanh với key mới.
+- Theo mã nguồn Proxmox 9.2.21, token `root@pam!...` không được coi là `root@pam`, nên workflow vốn không dùng quyền riêng của root. `nesting` trên LXC unprivileged chỉ cần `VM.Allocate`. Chưa thử trên LXC thật.
+- Provider `bpg/proxmox` 0.119.0 chỉ dùng SSH cho idmap, upload file và nhập đĩa; repo không dùng cái nào.
+
+**Xử lý lỗi**
+
+| Job | Thay đổi gì | Lỗi có thể gặp | Phát hiện bằng gì | Phương án | Tự động hay thủ công |
+|---|---|---|---|---|---|
+| Gỡ key cũ | `authorized_keys` chung | Xóa nhầm dòng | Key mới không vào được | Rollback từ bản sao | Thủ công |
+| Bước chọn node | Không | Một node chết, sai host key hoặc sai chứng chỉ | Cảnh báo trong log | Dùng node kế tiếp | Tự động |
+| Bước chọn node | Không | Không node nào dùng được | Job đỏ trước khi đổi gì | Fail-closed | Thủ công |
+| Mọi job | Như cũ | Node đã chọn chết giữa chừng | Job đỏ | Như bảng lỗi của từng workflow, rồi chạy lại | Thủ công |
+| Mọi job | Không | CT120 chưa tin CA của PVE | Bước chọn node báo `certificate verify failed` cho cả ba node | Fail-closed, cài CA rồi chạy lại | Thủ công |
+| `01`, `03` apply | VM, LXC, firewall | Token thiếu quyền, lỗi 403 | Terraform báo lỗi | Fail-closed, giữ state, bổ sung đúng quyền thiếu. `03` vẫn tự dọn máy vừa tạo | Thủ công; `03` dọn tự động |
+| `00` database | Template 9011 | Lỗi 403 khi clone hoặc chuyển thành template | Packer đỏ | Xóa máy dở sau khi kiểm tra | Thủ công |
+
+**Giới hạn**
+
+- CT120 vẫn giữ key SSH root vào Proxmox vì `00`, HA và phần dọn đĩa cần nó. Token mới giảm thiệt hại khi lộ token, không giảm khi mất CT120.
+- Packer không có tùy chọn kiểm tra host key cho hai bản build LXC. Bước chọn node đã kiểm tra node đó ngay trước khi build, nhưng kết nối của Packer thì không được kiểm tra. Hai bản build không gửi secret.
+- Token mới vẫn xóa được mọi máy trừ CT120 và 9000, kể cả các template. Muốn hẹp hơn phải cấp quyền theo từng số máy, mà Proxmox lại xóa quyền đó mỗi lần máy bị xóa.
+- Mất một node thì `00`, `01`, `03` vẫn dừng vì cần đủ node (xem mục thêm máy khi đang thiếu một node).
+
+**Chủ repo tự làm:** gỡ key cũ, so fingerprint trên console, cài CA của PVE vào CT120, tạo user, token và GitHub secret. Lệnh ở mục [Chuẩn bị L6](#chuẩn-bị-l6-làm-một-lần).
+
+**Tách ra**
+
+- PR 16b: host key của máy khách (Ansible, `app_database.py`), làm trước L6.
+- Nhóm luật firewall của Proxmox: ghi thành tài liệu ở PR 17, vì để Terraform quản lý thì token cần `Sys.Modify` trên cả cụm.
+- Ba node cùng giữ `.49`: firewall của node không có luật cho VRRP. Thêm một luật, chủ repo duyệt riêng.
+
+**Xong khi:** CI xanh, mọi nhánh lỗi trên có test bằng lỗi giả lập, và lệnh cho L6 đã soạn.
 
 ### PR 17: Dọn dẹp và tài liệu
 
@@ -1718,6 +1768,245 @@ Chủ repo bật cụm khi được báo, và tự chạy hoặc duyệt từng 
 
 - `main` và `rebuild` dùng chung cụm. Sau L1, không chạy workflow hạ tầng từ `main`.
 - Giữ webhook tắt cho tới khi gỡ ở L5, vì bản cũ luôn dispatch `main`.
+
+### Chuẩn bị L6, làm một lần
+
+Chủ repo tự chạy từng lệnh. Mỗi bước xong và đúng mong đợi mới sang bước sau.
+
+```
+so fingerprint ─→ cài CA ─→ tạo user, quyền, token ─→ thử token trên máy tạm ─→ merge, đổi secret ─→ gỡ key cũ
+```
+
+`node` bên dưới là lệnh tắt, chạy trên CT120 với user `github-runner`:
+
+```bash
+node() { ssh -i ~/.ssh/id_ed25519_pve -o IdentitiesOnly=yes "root@192.168.150.$1" "${@:2}"; }
+```
+
+**1. So fingerprint.** Mở console của từng node trong VMware, không đi qua mạng:
+
+```bash
+ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
+openssl x509 -noout -fingerprint -sha256 -in /etc/pve/pve-root-ca.pem
+```
+
+| Máy | SSH host key |
+|---|---|
+| node1 | `SHA256:I6a+gH13yk8B7hBNBonecTyoFXNJGg+1MCB0m3u8GnA` |
+| node2 | `SHA256:XBZ1fW7a+WNMmabL3dCSsNIYJtDSnG5AHG7cFkr38Ns` |
+| node3 | `SHA256:rcMjNo9Zzl6Ff+vF7d12iX+XxF4G9GE4Qil6otCT298` |
+
+CA, giống nhau trên cả ba: `A3:76:1B:40:F3:EA:FA:DD:82:3A:6B:CD:1A:1A:03:4E:DA:D1:A3:38:B8:C4:D4:F6:20:6F:D4:33:C1:FC:60:0B`.
+
+**Dừng nếu** có một giá trị khác: repo đang tin nhầm máy.
+
+**2. Cài CA vào CT120.** Phải xong trước khi merge, nếu không mọi workflow dừng ở bước chọn node.
+
+```bash
+node 10 cat /etc/pve/pve-root-ca.pem > /tmp/pve-root-ca.crt
+openssl x509 -noout -fingerprint -sha256 -in /tmp/pve-root-ca.crt
+sudo install -m 644 /tmp/pve-root-ca.crt /usr/local/share/ca-certificates/pve-root-ca.crt
+sudo update-ca-certificates
+for host in 10 11 12; do curl -sS -o /dev/null -w '%{http_code}\n' "https://192.168.150.$host:8006/"; done
+```
+
+Mong đợi: đúng fingerprint ở bước 1, `1 added`, rồi ba dòng `200`. Hoàn tác: xóa file trong `/usr/local/share/ca-certificates`, chạy `sudo update-ca-certificates --fresh`.
+
+**3. Tạo user, quyền và token.** Trong phiên root trên node1:
+
+```bash
+pveum user add meowcloud@pve --comment "GitHub Actions workflows"
+pveum role add MeowCloudGuests --privs "VM.Allocate,VM.Audit,VM.Clone,VM.Config.CDROM,VM.Config.CPU,VM.Config.Cloudinit,VM.Config.Disk,VM.Config.HWType,VM.Config.Memory,VM.Config.Network,VM.Config.Options,VM.GuestAgent.Audit,VM.PowerMgmt"
+grant() { pveum acl modify "$1" --users meowcloud@pve --roles "$2"; }
+grant / PVEAuditor
+grant /vms MeowCloudGuests
+grant /vms/120 PVEAuditor
+grant /vms/9000 PVETemplateUser
+grant /storage/general_pool PVEDatastoreUser
+grant /storage/db_pool PVEDatastoreUser
+grant /storage/shared-fs PVEDatastoreUser
+grant /sdn/zones/localnetwork/vmbr0 PVESDNUser
+pveum user permissions meowcloud@pve --path /vms/120
+pveum user permissions meowcloud@pve --path /vms/151
+```
+
+| Đường dẫn | Được làm gì | Workflow cần để |
+|---|---|---|
+| `/` | Chỉ xem | Kiểm tra node, Ceph, danh sách máy |
+| `/vms` | Tạo, sửa, bật tắt, xóa máy | `00` đến `04` |
+| `/vms/120` | Chỉ xem | Không ai được sửa runner |
+| `/vms/9000` | Xem, clone | `00` dựng template database |
+| Ba storage | Cấp chỗ cho ổ đĩa | Tạo máy |
+| `vmbr0` | Cắm card mạng | Tạo máy |
+
+Mong đợi: quyền trên `/vms/120` không có `VM.Allocate`, `VM.Config.*`, `VM.PowerMgmt`; trên `/vms/151` thì có. **Dừng nếu** `/vms/120` có các quyền đó.
+
+Sau đó tạo token. Giá trị chỉ hiện một lần: cất vào password manager, không gửi qua chat.
+
+```bash
+pveum user token add meowcloud@pve workflows --privsep 0
+```
+
+`--privsep 0` nghĩa là token có đúng quyền của user này. User không có mật khẩu nên không đăng nhập web được.
+
+Hoàn tác cả bước: `pveum user delete meowcloud@pve` rồi `pveum role delete MeowCloudGuests`.
+
+**4. Thử token trên máy tạm.** `tests/proxmox_token` tạo một LXC 998 từ 9110 bằng chính module mà `03` dùng, và một VM 999 từ 9011 không bật. Cả hai nằm ở node2 còn template ở node1, nên bước này cũng thử clone sang node khác. LXC dùng IP của be-5 (`.105`): cần đang có tối đa 4 backend và vòng lặp đang tắt.
+
+Trên CT120. Branch `rebuild-proxmox-access` phải đã được push; merge rồi thì thay bằng `rebuild`.
+
+```bash
+systemctl is-active meowcloud-autoscaler
+node 10 'ceph health; pvesh get /cluster/resources --type vm --output-format json' | grep -oE 'HEALTH_[A-Z]+|"vmid":(155|998|999)\b'
+```
+
+Mong đợi: `inactive`, `HEALTH_OK`, không có dòng `"vmid"`. **Dừng nếu** khác.
+
+```bash
+cd "$(mktemp -d)"
+git clone --depth 1 --branch rebuild-proxmox-access https://github.com/TungLamisreal/proxmox_github_actions.git .
+cd tests/proxmox_token
+export TF_VAR_proxmox_host=192.168.150.10 TF_VAR_proxmox_api_token_id='meowcloud@pve!workflows'
+read -rsp 'Token: ' TF_VAR_proxmox_api_token_secret; export TF_VAR_proxmox_api_token_secret
+terraform init -input=false
+terraform apply
+```
+
+Xem plan trước khi gõ `yes`: chỉ có 5 tài nguyên được tạo, số máy chỉ là 998 và 999, không sửa và không xóa gì. Mong đợi `Apply complete! Resources: 5 added`.
+
+```bash
+node 11 'pct status 998; pct config 998 | grep -E "features|unprivileged"; cat /etc/pve/firewall/998.fw; qm status 999'
+terraform destroy
+unset TF_VAR_proxmox_api_token_secret
+```
+
+Mong đợi: 998 `running`, `nesting=1`, `unprivileged: 1`, firewall bật với `sg_backend`; 999 `stopped`; rồi `Destroy complete! Resources: 5 destroyed`.
+
+| Lỗi | Làm gì |
+|---|---|
+| `403 Permission check failed (đường dẫn, quyền)` | Dừng. Chạy `terraform destroy`, gửi dòng lỗi (không có secret trong đó) để xem có đúng là cần quyền ấy không |
+| Lỗi ở `features` hoặc nói chỉ `root@pam` mới được | Dừng. Giữ token cũ, ghi giới hạn vào PLAN |
+| `destroy` cũng lỗi | Xem `pct config 998` và `qm config 999` đúng là `token-test` rồi mới xóa tay trên Proxmox |
+
+Chưa thử được ở đây: Packer clone 9000 rồi chuyển thành template. `00` trong L6 sẽ thử.
+
+**5. Merge PR 16, rồi đổi hai secret.** Chạy trên laptop, lệnh thứ hai sẽ hỏi giá trị:
+
+```powershell
+E:/tools/gh/bin/gh.exe secret set PROXMOX_API_TOKEN_ID -R TungLamisreal/proxmox_github_actions --body 'meowcloud@pve!workflows'
+```
+
+```powershell
+E:/tools/gh/bin/gh.exe secret set PROXMOX_API_TOKEN_SECRET -R TungLamisreal/proxmox_github_actions
+```
+
+GitHub không cho xem lại secret cũ. Giữ token `iac-token` trên Proxmox tới khi L6 đạt. Cần quay lại mà không còn giá trị cũ thì tạo một token mới cho `root@pam`, rồi đặt lại hai secret.
+
+**6. Gỡ key cũ khỏi Proxmox.** Mở sẵn một phiên root trên node1 và giữ nguyên tới hết bước này. File này chung cho cả ba node, và chứa cả key mà ba node dùng để nói chuyện với nhau, nên chỉ bỏ đúng một dòng. Không dùng `sed -i` trên `/root/.ssh/authorized_keys`, vì đó là symlink.
+
+```bash
+cp /etc/pve/priv/authorized_keys /root/authorized_keys.before-pr16
+grep -v ' auto-vm@meowcloud.io.vn$' /root/authorized_keys.before-pr16 > /root/authorized_keys.new
+diff /root/authorized_keys.before-pr16 /root/authorized_keys.new | cut -c1-20; awk '{print $NF}' /root/authorized_keys.new
+```
+
+Mong đợi: `diff` chỉ có một dòng `<`; còn lại `root@node1`, `root@node2`, `root@node3`, `github-runner@pve`. **Dừng nếu** khác. Đúng thì ghi:
+
+```bash
+cat /root/authorized_keys.new > /etc/pve/priv/authorized_keys
+```
+
+Kiểm tra từ CT120, trong lúc phiên root vẫn mở:
+
+```bash
+for host in 10 11 12; do node "$host" hostname; ssh -i ~/.ssh/id_ed25519 -o IdentitiesOnly=yes -o BatchMode=yes "root@192.168.150.$host" hostname; done
+```
+
+Mong đợi: key mới in tên cả ba node, key cũ bị `Permission denied` cả ba lần. Key mới không vào được thì khôi phục ngay trong phiên root: `cat /root/authorized_keys.before-pr16 > /etc/pve/priv/authorized_keys`.
+
+Không xóa file `~/.ssh/id_ed25519` trên CT120: nó vẫn là key để vào các máy khách.
+
+**7. Việc riêng, duyệt riêng: để chỉ một node giữ `.49`.** Firewall của node chặn VRRP, nên ba Keepalived không nghe thấy nhau và cả ba cùng nhận `.49`. Suy ra từ bộ đếm gói bị chặn, chưa chứng minh. Trong phiên root trên node1:
+
+```bash
+pvesh create /cluster/firewall/rules --type in --action ACCEPT --proto vrrp --source 192.168.150.10-192.168.150.12 --enable 1 --comment "Keepalived between the nodes"
+pvesh get /cluster/firewall/rules/0
+for host in 10 11 12; do ssh "root@192.168.150.$host" 'hostname; ip -4 -o address show | grep -c "192.168.150.49/"'; done
+```
+
+Mong đợi sau khoảng 15 giây: luật số 0 là luật vừa thêm, `.49` chỉ còn trên node1. Web qua Cloudflare có thể ngắt vài giây, nên làm khi đang ở cùng mạng với cụm. Hoàn tác: `pvesh delete /cluster/firewall/rules/0`, sau khi đã xem số 0 đúng là luật này.
+
+### Chạy L6
+
+Làm sau PR 16b. Mỗi lần chạy workflow duyệt riêng; không bước nào chạy song song. Lệnh chạy workflow trên laptop, lệnh `node` trên CT120.
+
+**Điều kiện:** mục chuẩn bị xong, vòng lặp tắt, `HEALTH_OK`, không workflow nào đang chạy, và đã quyết định bỏ hay backup dữ liệu database. `02` xóa database thật.
+
+**1. Chuyển VIP**
+
+```bash
+node 10 'pct exec 141 -- ip -4 -br address show eth0'; node 11 'pct exec 142 -- ip -4 -br address show eth0'
+```
+
+Chỉ một máy có `192.168.150.100`. **Dừng nếu** cả hai cùng có hoặc không máy nào có. Nếu VIP đang ở 141:
+
+```bash
+node 10 'pct exec 141 -- systemctl stop haproxy'; sleep 10
+node 11 'pct exec 142 -- ip -4 -br address show eth0'; curl -s -o /dev/null -w '%{http_code}\n' http://192.168.150.100/api/db-health
+node 10 'pct exec 141 -- systemctl start haproxy'; sleep 15
+node 10 'pct exec 141 -- ip -4 -br address show eth0'
+```
+
+Mong đợi: VIP sang 142 và `200`, rồi VIP về 141. CI đo được khoảng 7 giây và 11 giây. Có lỗi thì bật lại HAProxy trước, rồi mới tìm nguyên nhân.
+
+**2. Dựng lại từ đầu**
+
+| Bước | Lệnh sau `E:/tools/gh/bin/gh.exe workflow run` | Mong đợi | Dừng nếu |
+|---|---|---|---|
+| a | `02-destroy-infra.yml --ref rebuild -f confirm=DESTROY-MEOWCLOUD -f data_loss=discard-demo-data` | Chỉ còn 120, 9000 và các template | Còn máy khác, hoặc lỗi 403 |
+| b | Chủ repo xóa 9110 và 9011, xem lệnh bên dưới | Hai số trống | Proxmox báo còn linked clone |
+| c | `00-build-golden-images.yml --ref rebuild` | Xanh, có lại 9110 và 9011 | Packer báo 403 |
+| d | `01-provision-infra.yml --ref rebuild` | Xanh. Database và app có máy ở cả ba node, nên đã clone sang node khác | Đỏ: giữ state, không tự destroy |
+| e | `06-db-streaming-replication.yml --ref rebuild -f mode=deploy` | Một leader, một replica | Không có leader |
+| f | `05-app-deploy.yml --ref rebuild` | Xanh, `/api/db-health` qua VIP trả `200` | Rollback chạy mà VIP vẫn hỏng |
+| g | `03-autoscale-backend.yml --ref rebuild -f backend=4` | 4 backend | Đỏ: xem máy vừa tạo đã được dọn chưa |
+| h | `04-autoscale-in.yml --ref rebuild -f backend=3` | 3 backend | Đỏ ở `drain`: không xóa gì, `restore` phải xanh |
+
+Bước b, không hoàn tác được. Xem đúng tên trước rồi mới xóa:
+
+```bash
+node 10 'pct config 9110 | head -4; qm config 9011 | grep -E "^(name|template)"'
+```
+
+```bash
+node 10 'pct destroy 9110 && qm destroy 9011'
+```
+
+Proxmox tự từ chối nếu còn máy là linked clone của template. Không xóa 9000–9003, 9100–9102 và file `v2`.
+
+`00` đỏ mà cần lab ngay: đưa số cũ trở lại `cluster.json` rồi chạy `01`.
+
+**3. Vòng lặp tự gọi `03` và `04`**
+
+Cài lại theo bước 2 của L5 với `autoscaler_ref=rebuild`, bật bằng `sudo systemctl start meowcloud-autoscaler`. Tạo tải từ laptop, trong Git Bash; lệnh tự dừng sau 15 phút:
+
+```bash
+while sleep 1; do curl -s -o /dev/null http://192.168.150.100/api/db-health; done & DB=$!
+seq 12 | timeout 900 xargs -P 12 -I{} curl -s -o /dev/null "http://192.168.150.100/api/version?n=[1-100000000]"
+```
+
+Vòng `/api/db-health` tiếp tục chạy sau khi tải dừng. Nhờ nó backend mới giữ kết nối database lúc bị rút, đúng tình huống `04` từng lỗi. Sau 2 phút chưa quá 66% thì dừng, chạy lại với 16, tối đa 24.
+
+| Lúc | Mong đợi |
+|---|---|
+| Trên 66% đủ 1 phút | Đúng một run `03`, thêm backend |
+| Tải dừng khoảng 10 phút | Run `04` do vòng lặp gọi, xanh, về 3 backend |
+
+Xong thì `kill $DB` trên laptop và `sudo systemctl stop meowcloud-autoscaler` trên CT120.
+
+**Dừng ngay nếu:** Ceph rời `HEALTH_OK`, một node không trả lời, hoặc hai run cùng loại nối nhau mà số máy không cần đổi.
+
+**4. L6 đạt thì chủ repo dọn,** mỗi việc duyệt riêng: bộ template cũ và file `v2` như ở bảng mốc; `pveum user token delete root@pam iac-token`; file `authorized_keys.before-pr16`. Hai secret `PROXMOX_API_URL` và `SSH_PRIVATE_KEY` chỉ còn `main` dùng, xóa sau lần merge cuối.
 
 ## Mở rộng: Giao thức Healing
 

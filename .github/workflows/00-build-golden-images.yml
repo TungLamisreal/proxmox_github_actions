@@ -11,7 +11,6 @@ permissions:
   contents: read
 
 env:
-  TF_VAR_proxmox_api_url: ${{ secrets.PROXMOX_API_URL }}
   TF_VAR_proxmox_api_token_id: ${{ secrets.PROXMOX_API_TOKEN_ID }}
   TF_VAR_proxmox_api_token_secret: ${{ secrets.PROXMOX_API_TOKEN_SECRET }}
 
@@ -22,6 +21,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/proxmox-node
       - run: python3 scripts/build_templates.py check
 
   archives:
@@ -31,6 +31,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/proxmox-node
       - run: packer build packer/lxc-archives.pkr.hcl
 
   app-template:
@@ -40,6 +41,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/proxmox-node
       - run: packer build packer/lxc-app-template.pkr.hcl
 
   database-template:
@@ -48,11 +50,11 @@ jobs:
     runs-on: self-hosted
     timeout-minutes: 30
     env:
-      PKR_VAR_proxmox_api_url: ${{ secrets.PROXMOX_API_URL }}
       PKR_VAR_proxmox_api_token_id: ${{ secrets.PROXMOX_API_TOKEN_ID }}
       PKR_VAR_proxmox_api_token_secret: ${{ secrets.PROXMOX_API_TOKEN_SECRET }}
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/proxmox-node
       - run: packer init packer/db-kvm.pkr.hcl
       - run: packer build packer/db-kvm.pkr.hcl
 
@@ -63,6 +65,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/proxmox-node
       - run: python3 scripts/build_templates.py verify
 
   summary:

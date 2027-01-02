@@ -103,6 +103,6 @@ def test_missing_proxmox_key_is_named(lab, capsys):
 
 
 def test_missing_credentials_stop_before_any_request(lab, monkeypatch, capsys):
-    monkeypatch.setenv("TF_VAR_proxmox_api_url", "")
+    monkeypatch.setenv("TF_VAR_proxmox_api_token_id", "")
     monkeypatch.setattr(guard, "api_get", lambda path: pytest.fail(path))
-    assert "TF_VAR_proxmox_api_url" in lab.problems(capsys)
+    assert "TF_VAR_proxmox_api_token_id" in lab.problems(capsys)

@@ -14,15 +14,8 @@ terraform {
 }
 
 provider "proxmox" {
-  endpoint  = var.proxmox_api_url
+  endpoint  = "https://${var.proxmox_host}:8006/"
   api_token = "${var.proxmox_api_token_id}=${var.proxmox_api_token_secret}"
-  insecure  = true
-
-  ssh {
-    agent       = false
-    username    = "root"
-    private_key = file(coalesce(var.ssh_private_key_path, local.cluster.ssh.pve_key))
-  }
 }
 
 locals {
