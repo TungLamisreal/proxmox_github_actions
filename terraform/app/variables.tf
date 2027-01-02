@@ -3,8 +3,7 @@ variable "proxmox_host" {
 }
 
 variable "proxmox_api_token_id" {
-  type    = string
-  default = "root@pam!iac-token"
+  type = string
 }
 
 variable "proxmox_api_token_secret" {

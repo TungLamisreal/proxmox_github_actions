@@ -53,6 +53,7 @@ jobs:
     timeout-minutes: 10
     env:
       TF_VAR_proxmox_host: 127.0.0.1
+      TF_VAR_proxmox_api_token_id: ci@pve!ci
       TF_VAR_proxmox_api_token_secret: 00000000-0000-0000-0000-000000000000
       TF_VAR_ssh_public_key_path: /tmp/ci-key.pub
       TF_VAR_template_node: node2
@@ -110,7 +111,7 @@ jobs:
     timeout-minutes: 10
     env:
       PKR_VAR_proxmox_host: 127.0.0.1
-      PKR_VAR_proxmox_api_token_id: root@pam!ci
+      PKR_VAR_proxmox_api_token_id: ci@pve!ci
       PKR_VAR_proxmox_api_token_secret: 00000000-0000-0000-0000-000000000000
     steps:
       - uses: actions/checkout@v4
@@ -151,6 +152,11 @@ jobs:
         with:
           version: "1.16.2"
       - run: bash tests/proxmox_access.sh
+      - name: Validate the machines that test a new token
+        run: |
+          terraform -chdir=tests/proxmox_token fmt -check -diff
+          terraform -chdir=tests/proxmox_token init -input=false
+          terraform -chdir=tests/proxmox_token validate -no-color
 
   ansible:
     name: "Ansible syntax"
