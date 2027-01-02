@@ -5,6 +5,7 @@ import yaml
 
 import select_proxmox_node
 from meowcloud.proxmox import ProxmoxError
+from meowcloud.runner import CREDENTIALS
 
 ROOT = Path(__file__).resolve().parents[1]
 ACTION = "./.github/actions/proxmox-node"
@@ -75,6 +76,16 @@ def test_jobs_select_a_node_once_before_they_use_proxmox(path):
         used = [index for index, step in enumerate(job["steps"]) if needs_proxmox(step)]
         assert len(selected) == bool(used), name
         assert not used or selected[0] < used[0], name
+
+
+@pytest.mark.parametrize("path", sorted((ROOT / ".github/workflows").glob("0*.yml")), ids=lambda path: path.stem)
+def test_every_step_that_uses_proxmox_has_the_token(path):
+    workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
+    for name, job in workflow["jobs"].items():
+        for step in job["steps"]:
+            if step.get("uses") == ACTION or needs_proxmox(step):
+                environment = {**workflow.get("env", {}), **job.get("env", {}), **step.get("env", {})}
+                assert set(CREDENTIALS) <= environment.keys(), name
 
 
 def test_scripts_that_reach_proxmox_are_found():

@@ -1,18 +1,16 @@
 #!/usr/bin/env python3
 import argparse
-import json
 
 from meowcloud.config import ETCD_MEMBERS, load_cluster, vmid
-from meowcloud.proxmox import ProxmoxError, run_on_host
-from meowcloud.runner import stop_on, terraform_machines
+from meowcloud.proxmox import ProxmoxError, api_get, api_request
+from meowcloud.runner import missing_credentials, stop_on, terraform_machines
 from meowcloud.state import StateError
 
 SPREAD_RULES = {
     "meow-etcd-voter-spread": tuple(ETCD_MEMBERS.values()),
     "meow-lb-spread": (("loadbalancer", 0), ("loadbalancer", 1)),
 }
-NEW_SERVICE = ("--state", "ignored", "--failback", "0", "--auto-rebalance", "0",
-               "--max_restart", "1", "--max_relocate", "1")
+NEW_SERVICE = {"state": "ignored", "failback": 0, "auto-rebalance": 0, "max_restart": 1, "max_relocate": 1}
 
 
 def spread_rules(cluster):
@@ -22,13 +20,9 @@ def spread_rules(cluster):
     }
 
 
-def pvesh_list(path):
-    return json.loads(run_on_host("pvesh", "get", path, "--output-format", "json"))
-
-
 def read_policy():
-    rules = {rule["rule"]: rule for rule in pvesh_list("/cluster/ha/rules")}
-    services = {service["sid"]: service for service in pvesh_list("/cluster/ha/resources")}
+    rules = {rule["rule"]: rule for rule in api_get("/cluster/ha/rules")}
+    services = {service["sid"]: service for service in api_get("/cluster/ha/resources")}
     return rules, services
 
 
@@ -37,7 +31,7 @@ def rule_members(rule):
 
 
 def cluster_problems():
-    for item in pvesh_list("/cluster/status"):
+    for item in api_get("/cluster/status"):
         if item["type"] == "cluster" and not item.get("quorate"):
             yield "The Proxmox cluster has no quorum."
         if item["type"] == "node" and not item.get("online"):
@@ -66,21 +60,21 @@ def policy_problems(expected, rules, services, recorded):
 def apply(expected):
     rules, services = read_policy()
     for sid in sorted(set().union(*expected.values()) - services.keys()):
-        run_on_host("pvesh", "create", "/cluster/ha/resources", "--sid", sid, *NEW_SERVICE)
+        api_request("POST", "/cluster/ha/resources", {"sid": sid, **NEW_SERVICE})
         print(f"Added HA service {sid}, state ignored")
     for name in expected.keys() - rules.keys():
-        run_on_host("pvesh", "create", "/cluster/ha/rules", "--rule", name, "--type", "resource-affinity",
-                    "--affinity", "negative", "--resources", ",".join(sorted(expected[name])))
+        api_request("POST", "/cluster/ha/rules", {"rule": name, "type": "resource-affinity", "affinity": "negative",
+                                                  "resources": ",".join(sorted(expected[name]))})
         print(f"Added HA rule {name}")
 
 
 def remove(expected):
     rules, services = read_policy()
     for name in expected.keys() & rules.keys():
-        run_on_host("pvesh", "delete", f"/cluster/ha/rules/{name}")
+        api_request("DELETE", f"/cluster/ha/rules/{name}")
         print(f"Removed HA rule {name}")
     for sid in sorted(set().union(*expected.values()) & services.keys()):
-        run_on_host("pvesh", "delete", f"/cluster/ha/resources/{sid}")
+        api_request("DELETE", f"/cluster/ha/resources/{sid}")
         print(f"Removed HA service {sid}")
 
 
@@ -97,6 +91,7 @@ def main():
     parser = argparse.ArgumentParser(description="Add or remove the HA policy of the observer, databases and load balancers")
     parser.add_argument("--mode", choices=("apply", "remove"), required=True)
     mode = parser.parse_args().mode
+    stop_on(missing_credentials())
     expected = spread_rules(load_cluster())
     try:
         stop_on([*cluster_problems(), *policy_problems(expected, *read_policy(), terraform_machines())])

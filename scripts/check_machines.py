@@ -4,7 +4,7 @@ from pathlib import Path
 
 from meowcloud.capacity import checked_counts, require_recorded_machines
 from meowcloud.config import load_cluster
-from meowcloud.proxmox import api_get
+from meowcloud.proxmox import ProxmoxError, api_get
 from meowcloud.runner import STATE_DIRECTORY, missing_credentials, stop_on
 from meowcloud.state import StateError, read_json
 
@@ -18,7 +18,7 @@ def main():
     try:
         counts = checked_counts(read_json(args.recorded), args.recorded, cluster)
         require_recorded_machines(cluster, counts, api_get("/cluster/resources?type=vm"))
-    except (StateError, OSError) as error:
+    except (StateError, ProxmoxError) as error:
         stop_on([str(error)])
     print(f"Proxmox has exactly the recorded machines: {counts}")
 

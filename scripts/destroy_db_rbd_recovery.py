@@ -17,7 +17,7 @@ import sys
 from pathlib import Path
 
 from meowcloud.config import lab_vmids, load_cluster
-from meowcloud.proxmox import ProxmoxError, run_on_host as remote
+from meowcloud.proxmox import ProxmoxError, api_get, api_request, require_quorum, selected_node
 
 STATE_PATH = Path("/opt/meowcloud-iac/state/platform.tfstate")
 DBS = {
@@ -45,38 +45,25 @@ class RecoveryError(ProxmoxError):
     pass
 
 
-def remote_json(*args):
-    try:
-        return json.loads(remote(*args))
-    except ValueError as exc:
-        raise RecoveryError("Unexpected non-JSON PVE response") from exc
-
-
 def preflight():
     """Refuse destroy when either RBD pool is inaccessible on a DB node."""
-    status = remote_json("pvesh", "get", "/cluster/status", "--output-format", "json")
-    if not any(row.get("type") == "cluster" and row.get("quorate") == 1
-               for row in status):
-        raise RecoveryError("Proxmox cluster has no confirmed quorum")
-
+    require_quorum(api_get("/cluster/status"))
     for node in ("node2", "node3"):
         for pool in POOLS:
-            remote_json("pvesh", "get", f"/nodes/{node}/storage/{pool}/content",
-                        "--output-format", "json")
-            print(f"[PASS] {node}/{pool}: PVE can list storage content")
-    images = rbd_images()
-    print("[PASS] RBD listing works for both pools:",
-          {p: len(items) for p, items in images.items()})
+            images = rbd_images(node, pool)
+            print(f"[PASS] {node}/{pool}: {len(images)} images listed")
 
 
-def rbd_images():
-    images = {}
-    for pool in POOLS:
-        data = remote_json("rbd", "ls", "-p", pool, "--format", "json")
-        if not isinstance(data, list) or any(not isinstance(v, str) for v in data):
-            raise RecoveryError(f"Unexpected RBD image listing for {pool}")
-        images[pool] = set(data)
-    return images
+def rbd_images(node, pool):
+    content = api_get(f"/nodes/{node}/storage/{pool}/content")
+    if not isinstance(content, list):
+        raise RecoveryError(f"Unexpected RBD image listing for {pool}")
+    return {item["volid"].split(":", 1)[1].rsplit("/", 1)[-1] for item in content}
+
+
+def images_of_every_pool():
+    node = selected_node(load_cluster())
+    return {pool: rbd_images(node, pool) for pool in POOLS}
 
 
 def check_state_ownership():
@@ -103,14 +90,12 @@ def check_state_ownership():
 def proposed_repairs():
     """Validate all candidates before any mutation; return detach actions."""
     owned = check_state_ownership()
-    vms = remote_json("pvesh", "get", "/cluster/resources", "--type", "vm",
-                      "--output-format", "json")
-    ha = remote_json("pvesh", "get", "/cluster/ha/resources",
-                     "--output-format", "json")
+    vms = api_get("/cluster/resources?type=vm")
+    ha = api_get("/cluster/ha/resources")
     if not isinstance(vms, list) or not isinstance(ha, list):
         raise RecoveryError("Invalid PVE resources response")
     managed = {entry.get("sid") for entry in ha}
-    images = rbd_images()
+    images = images_of_every_pool()
     repairs = []
     for vmid, identity in DBS.items():
         matches = [v for v in vms if str(v.get("vmid")) == str(vmid)]
@@ -128,8 +113,7 @@ def proposed_repairs():
         node = guest.get("node")
         if node not in ("node1", "node2", "node3"):
             raise RecoveryError(f"VM {vmid}: unexpected PVE node {node!r}")
-        conf = remote_json("pvesh", "get", f"/nodes/{node}/qemu/{vmid}/config",
-                           "--output-format", "json")
+        conf = api_get(f"/nodes/{node}/qemu/{vmid}/config")
         if conf.get("lock"):
             raise RecoveryError(f"VM {vmid}: has lock {conf['lock']}")
         if conf.get("name") != identity["name"]:
@@ -168,10 +152,8 @@ def repair_missing_references():
     for node, vmid, keys in repairs:
         print(f"[RECOVER] VM {vmid}: detaching only missing volumes {','.join(keys)}",
               flush=True)
-        remote("pvesh", "set", f"/nodes/{node}/qemu/{vmid}/config",
-               "--delete", ",".join(keys))
-        actual = remote_json("pvesh", "get", f"/nodes/{node}/qemu/{vmid}/config",
-                             "--output-format", "json")
+        api_request("PUT", f"/nodes/{node}/qemu/{vmid}/config", {"delete": ",".join(keys)}, timeout=90)
+        actual = api_get(f"/nodes/{node}/qemu/{vmid}/config")
         if any(key in actual for key in keys):
             raise RecoveryError(f"VM {vmid}: detached refs not persisted")
     print("[PASS] Missing RBD references detached; retry Terraform destroy once")
@@ -180,8 +162,7 @@ def repair_missing_references():
 
 def verify_clean():
     """Postflight: do not call destroy green when guests or RBD orphan remain."""
-    resources = remote_json("pvesh", "get", "/cluster/resources", "--type", "vm",
-                            "--output-format", "json")
+    resources = api_get("/cluster/resources?type=vm")
     lab = lab_vmids(load_cluster())
     leftovers = []
     for guest in resources:
@@ -193,7 +174,7 @@ def verify_clean():
         if number in lab:
             leftovers.append(f"{guest.get('type')}:{number} ({guest.get('name')})")
 
-    images = rbd_images()
+    images = images_of_every_pool()
     orphans = []
     for pool, disks in images.items():
         for disk in disks:

@@ -34,10 +34,11 @@ def test_pull_requests_never_reach_the_cluster():
 
 def test_nothing_changes_while_proxmox_and_the_recorded_machines_differ():
     first = next(step for step in JOBS["migrate"]["steps"] if "run" in step)
+    node = next(step for step in JOBS["migrate"]["steps"] if step.get("uses") == "./.github/actions/proxmox-node")
     assert first["run"] == 'python3 scripts/check_machines.py --recorded "$CAPACITY"'
     assert set(first["env"]) == set(CREDENTIALS)
     holders = [step for job in JOBS.values() for step in [job, *job["steps"]] if set(step.get("env", {})) & set(CREDENTIALS)]
-    assert holders == [first] and not set(WORKFLOW["env"]) & set(CREDENTIALS)
+    assert holders == [node, first] and not set(WORKFLOW["env"]) & set(CREDENTIALS)
 
 
 def test_images_are_published_only_after_the_tests():

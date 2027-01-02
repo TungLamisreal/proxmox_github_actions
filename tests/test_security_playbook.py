@@ -8,6 +8,7 @@ import yaml
 from meowcloud.config import load_cluster
 
 PLAYBOOK = Path(__file__).resolve().parents[1] / "ansible/playbooks/deploy/security.yml"
+KNOWN_HOSTS = PLAYBOOK.parents[3] / "config/known_hosts"
 
 
 def forwarders(tmp_path, cluster, *options, variable="ansible_host"):
@@ -40,6 +41,13 @@ def test_every_node_of_cluster_json_forwards_its_firewall_log(tmp_path):
 
 def test_nodes_are_left_alone_by_default(tmp_path):
     assert forwarders(tmp_path, load_cluster()) == {}
+
+
+def test_every_node_has_exactly_one_host_key():
+    lines = [line.split() for line in KNOWN_HOSTS.read_text(encoding="utf-8").splitlines()]
+    assert sorted(line[0] for line in lines) == sorted(load_cluster()["network"]["node_addresses"].values())
+    assert {line[1] for line in lines} == {"ssh-ed25519"}
+    assert len({line[2] for line in lines}) == len(lines)
 
 
 def test_forwarders_trust_only_the_host_keys_of_the_repository(tmp_path):

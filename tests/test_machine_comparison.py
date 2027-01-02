@@ -6,6 +6,7 @@ import check_machines
 import record_capacity
 from meowcloud.capacity import require_recorded_machines
 from meowcloud.config import POOLS, baseline_capacity, lab_vmids, load_cluster
+from meowcloud.proxmox import ProxmoxError
 from meowcloud.runner import CREDENTIALS
 from meowcloud.state import StateError
 
@@ -47,7 +48,7 @@ def compare(monkeypatch, tmp_path, existing):
 
     def answer(path):
         if existing is None:
-            raise OSError("timed out")
+            raise ProxmoxError("timed out")
         return guests(existing)
     monkeypatch.setattr(check_machines, "api_get", answer)
     monkeypatch.setattr("sys.argv", ["check_machines.py", "--recorded", str(recorded)])

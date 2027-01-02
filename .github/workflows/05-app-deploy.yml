@@ -85,6 +85,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/proxmox-node
+        env:
+          TF_VAR_proxmox_api_token_id: ${{ secrets.PROXMOX_API_TOKEN_ID }}
+          TF_VAR_proxmox_api_token_secret: ${{ secrets.PROXMOX_API_TOKEN_SECRET }}
       - uses: ./.github/actions/ansible-env
       - name: Require Proxmox to have exactly the recorded machines
         env:

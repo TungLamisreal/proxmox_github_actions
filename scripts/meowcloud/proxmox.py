@@ -1,16 +1,12 @@
 import http.client
 import json
 import os
-from pathlib import Path
-import shlex
-import subprocess
+import urllib.error
+import urllib.parse
 import urllib.request
-
-from meowcloud.config import load_cluster
 
 APP_TEMPLATE_STORAGE = "general_pool:"
 API_PORT = 8006
-KNOWN_HOSTS = Path(__file__).resolve().parents[2] / "config" / "known_hosts"
 
 
 class ProxmoxError(RuntimeError):
@@ -23,45 +19,51 @@ def selected_host():
     return os.environ["PROXMOX_HOST"]
 
 
-def run_on_host(*arguments, host=None):
-    host = host or selected_host()
-    command = shlex.join(str(argument) for argument in arguments)
-    try:
-        result = subprocess.run(
-            ["ssh", "-T", "-i", load_cluster()["ssh"]["pve_key"], "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes",
-             "-o", "ConnectTimeout=5", "-o", "StrictHostKeyChecking=yes", "-o", f"UserKnownHostsFile={KNOWN_HOSTS}",
-             "-o", "GlobalKnownHostsFile=/dev/null", f"root@{host}", command],
-            capture_output=True, text=True, timeout=90, check=False,
-        )
-    except subprocess.TimeoutExpired:
-        raise ProxmoxError(f"Proxmox host command timed out: {command}") from None
-    if result.returncode:
-        raise ProxmoxError(f"Proxmox host command failed (rc={result.returncode}): {command}\n{result.stderr[-2000:]}")
-    return result.stdout.strip()
+def selected_node(cluster):
+    return next(node for node, address in cluster["network"]["node_addresses"].items() if address == selected_host())
 
 
-def check_node(host):
+def api_request(method, path, values=None, host=None, timeout=30):
+    encoded = urllib.parse.urlencode(values or {})
+    in_body = method in ("POST", "PUT")
+    return send(method, f"{path}?{encoded}" if encoded and not in_body else path, encoded.encode() if in_body else None,
+                host=host, timeout=timeout)
+
+
+def send(method, path, body=None, headers=None, host=None, timeout=30):
+    token = "PVEAPIToken={}={}".format(os.environ["TF_VAR_proxmox_api_token_id"], os.environ["TF_VAR_proxmox_api_token_secret"])
+    request = urllib.request.Request(f"https://{host or selected_host()}:{API_PORT}/api2/json{path}", data=body, method=method,
+                                     headers={"Authorization": token, **(headers or {})})
     try:
-        urllib.request.urlopen(f"https://{host}:{API_PORT}/", timeout=5).close()
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return json.load(response)["data"]
+    except urllib.error.HTTPError as error:
+        raise ProxmoxError(f"{method} {path} failed: {error.code} {error.reason}{_invalid_values(error)}") from None
     except (OSError, http.client.HTTPException) as error:
-        raise ProxmoxError(f"its web service on port {API_PORT} failed: {getattr(error, 'reason', error)}") from None
-    output = run_on_host("pvesh", "get", "/cluster/status", "--output-format", "json", host=host)
+        raise ProxmoxError(f"{method} {path} failed: {getattr(error, 'reason', error)}") from None
+    except (ValueError, KeyError, TypeError):
+        raise ProxmoxError(f"{method} {path} failed: unexpected answer") from None
+
+
+def _invalid_values(response):
     try:
-        quorate = any(row.get("type") == "cluster" and row.get("quorate") == 1 for row in json.loads(output))
-    except (TypeError, ValueError):
-        quorate = False
-    if not quorate:
-        raise ProxmoxError("it has no confirmed quorum")
+        errors = json.load(response)["errors"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return ""
+    return f" {json.dumps(errors)}"
 
 
 def api_get(path):
-    request = urllib.request.Request(
-        f"https://{selected_host()}:{API_PORT}/api2/json{path}",
-        headers={"Authorization": "PVEAPIToken={}={}".format(
-            os.environ["TF_VAR_proxmox_api_token_id"], os.environ["TF_VAR_proxmox_api_token_secret"])},
-    )
-    with urllib.request.urlopen(request, timeout=12) as response:
-        return json.load(response)["data"]
+    return api_request("GET", path)
+
+
+def require_quorum(status):
+    if not any(row["type"] == "cluster" and row.get("quorate") == 1 for row in status or []):
+        raise ProxmoxError("it has no confirmed quorum")
+
+
+def check_node(host):
+    require_quorum(api_request("GET", "/cluster/status", host=host, timeout=10))
 
 
 def _find_template(guests, kind, vmid, online_nodes, get):

@@ -5,7 +5,7 @@ from pathlib import Path
 from meowcloud.capacity import (
     RequestError, checked_counts, machines_between, requested_count, require_a_number, require_recorded_machines)
 from meowcloud.config import POOLS, load_cluster
-from meowcloud.proxmox import api_get
+from meowcloud.proxmox import ProxmoxError, api_get
 from meowcloud.runner import STATE_DIRECTORY, missing_credentials, stop_on
 from meowcloud.scaling import LoadError, prometheus, scale_in_target
 from meowcloud.state import StateError, read_json, write_json_atomic
@@ -59,7 +59,7 @@ def main():
     cluster = load_cluster()
     try:
         proposed, outputs = plan(cluster, read_json(args.recorded), args.recorded, vars(args), args.check_load, prometheus(cluster))
-    except (StateError, RequestError, LoadError, OSError) as error:
+    except (StateError, RequestError, LoadError, ProxmoxError) as error:
         stop_on([f"No removal was planned. {error}"])
     write_json_atomic(args.output, proposed)
     with args.github_output.open("a", encoding="utf-8") as stream:
