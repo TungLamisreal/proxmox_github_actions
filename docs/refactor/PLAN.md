@@ -86,8 +86,8 @@
 | Hoàn thiện | Lab | Đổi card mạng cả ba node sang `vmxnet3`, bỏ USB (không có code) | Xong, đã thử tải |
 | | 14 | Keepalived theo dõi HAProxy | Xong (PR 78); thử trên cụm thật ở L6 |
 | | 14b | Giữ sẵn kết nối: Nginx → backend → database, rồi đo lại CPU của LB | Đã đo trên cụm (PR 79, 80). Thêm máy dưới tải thật đã đạt (PR 81); bớt máy lộ lỗi `04` đợi nhầm kết nối database, đã sửa (PR 82) và chạy tay `04` xanh trên cụm. Còn vòng lặp tự gọi `04` với bản sửa |
-| | 14c | SSH thẳng vào IP riêng của node, tách từ PR 16 | PR 83, CI xanh, chờ merge |
-| | 15 | **Workflow 00**: tạo bộ template mới cạnh bộ cũ | PR 84, code xong; chưa chạy `00` trên lab |
+| | 14c | SSH thẳng vào IP riêng của node, tách từ PR 16 | Xong, đã merge PR 83 |
+| | 15 | **Workflow 00**: tạo bộ template mới cạnh bộ cũ | PR 84, `00` xanh trên lab; còn merge, rồi `01`, `03`, `04` |
 | | 16 | Siết quyền truy cập Proxmox → lab L6 | Chưa làm |
 | | 17 | Dọn dẹp và tài liệu | Chưa làm |
 
@@ -1386,7 +1386,7 @@ Tải nhẹ được gửi từ laptop thay vì CT120, để không đội CPU c
 
 ### PR 14c: SSH thẳng vào IP riêng của node
 
-**Trạng thái (2027-01-02):** [PR 83](https://github.com/TungLamisreal/proxmox_github_actions/pull/83), CI xanh, chờ chủ repo merge.
+**Trạng thái (2027-01-02):** [PR 83](https://github.com/TungLamisreal/proxmox_github_actions/pull/83) đã merge vào `rebuild`.
 
 **Ví dụ lỗi:** `00` hỏi "máy gốc 9000 có đó không" bằng `qm config 9000`, gửi tới 192.168.150.49. Lệnh này chỉ thấy máy nằm trên chính node trả lời. 9000 ở node1, mà cả ba node cùng giữ .49:
 
@@ -1418,7 +1418,7 @@ Workflow `00` cũ vẫn gọi .49 cho tới khi được viết lại ở PR 15.
 
 ### PR 15: Workflow 00
 
-**Trạng thái (2027-01-02):** code xong, đã mở [PR 84](https://github.com/TungLamisreal/proxmox_github_actions/pull/84). Merge [PR 83](https://github.com/TungLamisreal/proxmox_github_actions/pull/83) (PR 14c, SSH thẳng vào IP riêng của node) trước. Chưa chạy `00` trên lab.
+**Trạng thái (2027-01-02):** [PR 84](https://github.com/TungLamisreal/proxmox_github_actions/pull/84), CI xanh. `00` đã xanh trên lab khi chạy từ branch này, xem [Kết quả lab](#kết-quả-lab-của-00). Chưa merge, chưa chạy `01`, `03`, `04` với bộ mới.
 
 | Việc | Kiểm bằng gì | Đã chứng minh |
 |---|---|---|
@@ -1426,9 +1426,10 @@ Workflow `00` cũ vẫn gọi .49 cho tới khi được viết lại ở PR 15.
 | File nén cũ còn nguyên khi build hỏng | Như trên | Có, bằng lỗi giả lập |
 | `check` và `verify` nêu đúng thứ thiếu | Unit test với API giả | Có |
 | Grafana sai checksum không để lại file | Chạy `download.sh` với `curl` giả | Có |
-| File Packer hợp lệ | `packer validate`, `packer fmt` trong CI | Xem CI của PR 84 |
-| Đổi tên file nén không thay máy | Terraform plan thật từ state mẫu, kèm một lần bỏ `ignore_changes` để chắc rằng phép thử bắt được lỗi | Xem CI của PR 84 |
-| Packer tạo được máy, clone database sang node khác | Chỉ lab mới trả lời được | **Chưa** |
+| File Packer hợp lệ | `packer validate`, `packer fmt` trong CI | Có, CI xanh |
+| Đổi tên file nén không thay máy | Terraform plan thật từ state mẫu, kèm một lần bỏ `ignore_changes` để chắc rằng phép thử bắt được lỗi | Có, CI xanh. Trên cụm thật chờ `01` |
+| Packer tạo được bộ template trên cụm thật | Lab, run 53265785613 | Có |
+| Clone database sang node khác | Chỉ lab L6 mới trả lời được | **Chưa** |
 
 **Lý do:** `00` tạo template cho mọi máy, nhưng đang là một job 90 phút với khoảng 200 dòng Bash trong YAML. Hỏng ở bước cuối thì phải làm lại từ đầu. Nó cũng không chịu chạy khi template cũ còn đó, mà không có bước nào xóa template cũ.
 
@@ -1637,6 +1638,30 @@ curl -s -o /dev/null -w '%{http_code}\n' http://192.168.150.100/
 ```
 
 Mong đợi: chín số (hai mới, sáu template cũ, máy gốc 9000) và `200`.
+
+#### Kết quả lab của `00`
+
+[Run 53265785613](https://github.com/TungLamisreal/proxmox_github_actions/actions/runs/53265785613), ngày 2027-01-02, branch của PR 15, commit `e7e608d`. Sáu job xanh ngay lần đầu, mất 19 phút.
+
+| Job | Thời gian |
+|---|---|
+| `check` | 20 giây |
+| `archives` | 10 phút 54 giây |
+| `app-template` | 2 phút 37 giây |
+| `database-template` | 4 phút 19 giây |
+| `verify` | 18 giây |
+
+Ước tính trước đó là 30–40 phút vì tính Grafana tải ở 0,44 MB/s. Lần này cả image observer, gồm tải Grafana, Loki và Alloy, xong trong khoảng 4 phút. Tốc độ mạng mỗi lần mỗi khác.
+
+| Bước | Kết quả |
+|---|---|
+| 1. DHCP | pfSense cấp .30 đến .45, không chứa IP tĩnh nào trong `cluster.json` |
+| 2. Điều kiện trước khi chạy | Đạt: vòng lặp tắt, `HEALTH_OK`, không workflow nào chạy, ba số 997, 9110, 9011 còn trống |
+| 3. Trong lúc chạy | Mọi lần hỏi đều thấy web trả 200 và Ceph `HEALTH_OK`; RAM còn ít nhất của một node là 2882 MB |
+| 4. Sau khi chạy | Có 9110 và 9011 ở node1, sáu template cũ và 9000 còn nguyên, 15 máy vẫn chạy, không còn 997 và file tạm |
+| 5, 6. `01`, `03`, `04` | **Chưa chạy**, chờ merge |
+
+File nén `v3`: base 166 MB, LB 172 MB, tunnel 186 MB, observer 862 MB (bản `v2` là 214 MB, tăng vì có Grafana, Loki, Alloy). Cả bốn khoảng 1,4 GB, gấp đôi ước tính 0,7 GiB ở bảng trên; `shared-fs` còn 61 GB trước khi chạy.
 
 **Xong khi:** CI xanh có `packer validate`, mọi nhánh lỗi trên có test, `00` xanh trên lab và `01` không thay máy nào.
 
