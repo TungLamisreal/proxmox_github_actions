@@ -14,6 +14,11 @@ from fake_proxmox import listen
 TOKEN = "PVEAPIToken=ci@pve!ci=00000000-0000-0000-0000-000000000000"
 MACHINE = ["docker", "create", "--privileged", "--cgroupns", "private", "--env", "container=docker", "--tmpfs", "/run", "--tmpfs", "/tmp",
            "--volume", "/var/lib/docker", "--volume", "/var/lib/containerd"]
+FIRST_BOOT = {
+    "etc/machine-id": "uninitialized\n",
+    "etc/systemd/system-preset/00-pve.preset": "enable container-getty@.service\ndisable getty@.service\ndisable sys-kernel-config.mount\n"
+                                               "disable sys-kernel-debug.mount\ndisable systemd-networkd.service\n",
+}
 
 
 def run(*command):
@@ -54,6 +59,9 @@ class Cluster:
             (ssh / "authorized_keys").write_text(f"# --- BEGIN PVE ---\n{values['ssh-public-keys']}\n# --- END PVE ---\n")
             (ssh / "authorized_keys").chmod(0o600)
             files["root/.ssh"] = ssh
+            for name, content in FIRST_BOOT.items():
+                files[name] = Path(directory) / Path(name).name
+                files[name].write_text(content)
             package = Path(directory) / "files.tar"
             with tarfile.open(package, "w") as output:
                 for name, path in files.items():
@@ -64,6 +72,7 @@ class Cluster:
         return self.task("vzcreate", log)
 
     def delete(self, vmid):
+        subprocess.run(["docker", "exec", f"ct-{vmid}", "journalctl", "--no-pager", "--priority", "warning", "--lines", "40"], check=False)
         run("docker", "rm", "--force", "--volumes", f"ct-{vmid}")
         run("docker", "image", "rm", f"template-{vmid}")
         del self.machines[vmid]
