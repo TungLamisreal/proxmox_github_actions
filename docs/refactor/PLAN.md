@@ -88,7 +88,8 @@
 | | 14b | Giữ sẵn kết nối: Nginx → backend → database, rồi đo lại CPU của LB | Đã đo trên cụm (PR 79, 80). Thêm máy dưới tải thật đã đạt (PR 81); bớt máy lộ lỗi `04` đợi nhầm kết nối database, đã sửa (PR 82) và chạy tay `04` xanh trên cụm. Còn vòng lặp tự gọi `04` với bản sửa |
 | | 14c | SSH thẳng vào IP riêng của node, tách từ PR 16 | Xong, đã merge PR 83 |
 | | 15 | **Workflow 00**: tạo bộ template mới cạnh bộ cũ | Xong (PR 84), `00`, `01`, `03`, `04` xanh trên lab |
-| | 16 | Siết quyền truy cập Proxmox → lab L6 | Chưa làm |
+| | 16 | Siết quyền truy cập Proxmox | Đang làm trên branch `rebuild-proxmox-access` |
+| | 16b | Kiểm tra SSH host key của máy khách → lab L6 | Chưa làm |
 | | 17 | Dọn dẹp và tài liệu | Chưa làm |
 
 PR 1 và 2 đã chi tiết tới từng bước. PR 3–17 chốt phạm vi, interface và test; các bước được viết thêm vào đây và duyệt khi bắt đầu PR đó, vì chúng phụ thuộc kết quả các PR trước.
@@ -1675,15 +1676,62 @@ File nén `v3`: base 166 MB, LB 172 MB, tunnel 186 MB, observer 862 MB (bản `v
 
 ### PR 16: Siết quyền truy cập Proxmox
 
-**Lý do:** đang dùng token `root@pam`, tắt kiểm tra TLS và SSH host key; key cũ còn vào được Proxmox.
-**Thứ tự:** gỡ key cũ khỏi Proxmox, SSH known_hosts, TLS với CA của PVE, rồi user và token riêng. Mỗi phần một commit.
-**Kiểm tra trước khi gỡ key:** `git grep` không còn lệnh nào dùng `id_ed25519` để vào Proxmox, và 00, 01, 02, 06 đã chạy với key mới. Giữ một phiên root đang mở trên Proxmox trong lúc gỡ.
-**Rủi ro:** Proxmox có thể chỉ cho `root@pam` đặt một số tùy chọn LXC. Đọc tài liệu và thử một LXC trước. Nếu không được, giữ token và ghi rõ giới hạn.
-**Chủ repo tự làm:** tạo user, token và GitHub secret.
+**Lý do:** mọi workflow đang dùng token `root@pam`, tắt kiểm tra TLS và tin host key lạ ở lần đầu; key cũ vẫn vào được root của cả ba node.
 
-**Đã tách ra:** lỗi cả ba node cùng giữ địa chỉ quản trị `pve_api`, phát hiện ở lab L4, chuyển sang PR 14c (SSH thẳng vào IP riêng của node). Không tắt kiểm tra khóa.
+**Bốn phần, mỗi phần một commit**
 
-**Kéo theo:** token mới phải đủ quyền để `00` tạo máy và chuyển thành template. Vì vậy L6 chạy lại `00`.
+| Phần | Thay đổi | Cách thử |
+|---|---|---|
+| 1 | Gỡ key cũ `id_ed25519` khỏi Proxmox, chỉ còn `id_ed25519_pve`. Không đổi code | Key cũ bị từ chối, key mới vào được cả ba node |
+| 2 | Đầu mỗi job chọn một node còn dùng được. SSH chỉ tin host key trong `config/known_hosts`. Bỏ khối `ssh` của Terraform | Unit test, và CI dựng sshd thật: host key sai thì dừng |
+| 3 | Bật kiểm tra TLS ở `proxmox.py`, Packer và hai root Terraform. CT120 tin CA của PVE | CI dựng server HTTPS giả: CA lạ hoặc sai tên thì dừng, token chưa bị gửi đi |
+| 4 | User `meowcloud@pve` và token riêng, bỏ mặc định `root@pam!iac-token` | Lab: LXC tạm 998 và một bản clone của 9011 |
+
+**Chọn node**
+
+```
+Đầu mỗi job: node1 dùng được? ─có─→ cả job dùng node1
+                  │ không
+             node2 ... node cuối ─không─→ dừng, chưa đổi gì
+```
+
+- Dùng được nghĩa là: web service trả lời với chứng chỉ đúng, SSH vào được với host key đúng, và node còn trong nhóm đa số (quorum).
+- Danh sách lấy từ `cluster.json`. Thêm node thì thêm địa chỉ ở đó và host key trong `config/known_hosts`.
+- Không dùng `pve_api` (`.49`): chứng chỉ của node không có địa chỉ này, và cả ba node đang cùng giữ nó. Địa chỉ này vẫn phục vụ web Proxmox qua Cloudflare.
+- Không dùng chứng chỉ tự cấp: chứng chỉ mặc định của từng node được Proxmox tự gia hạn, và vẫn do CA cũ ký.
+
+**Kết quả khảo sát, 2027-01-02**
+
+- `authorized_keys` là một file chung trong `/etc/pve`. Workflow dùng key cũ lần cuối ngày 2026-12-27 lúc 04:11; sau đó `00`, `01`, `02`, `06` đều đã xanh với key mới.
+- Theo mã nguồn Proxmox 9.2.21, token `root@pam!...` không được coi là `root@pam`, nên workflow vốn không dùng quyền riêng của root. `nesting` trên LXC unprivileged chỉ cần `VM.Allocate`. Chưa thử trên LXC thật.
+- Provider `bpg/proxmox` 0.119.0 chỉ dùng SSH cho idmap, upload file và nhập đĩa; repo không dùng cái nào.
+
+**Xử lý lỗi**
+
+| Job | Thay đổi gì | Lỗi có thể gặp | Phát hiện bằng gì | Phương án | Tự động hay thủ công |
+|---|---|---|---|---|---|
+| Gỡ key cũ | `authorized_keys` chung | Xóa nhầm dòng | Key mới không vào được | Rollback từ bản sao | Thủ công |
+| Bước chọn node | Không | Một node chết, sai host key hoặc sai chứng chỉ | Cảnh báo trong log | Dùng node kế tiếp | Tự động |
+| Bước chọn node | Không | Không node nào dùng được | Job đỏ trước khi đổi gì | Fail-closed | Thủ công |
+| Mọi job | Như cũ | Node đã chọn chết giữa chừng | Job đỏ | Như bảng lỗi của từng workflow, rồi chạy lại | Thủ công |
+| `01`, `03` apply | VM, LXC, firewall | Token thiếu quyền, lỗi 403 | Terraform báo lỗi | Fail-closed, giữ state, bổ sung đúng quyền thiếu. `03` vẫn tự dọn máy vừa tạo | Thủ công; `03` dọn tự động |
+| `00` database | Template 9011 | Lỗi 403 khi clone hoặc chuyển thành template | Packer đỏ | Xóa máy dở sau khi kiểm tra | Thủ công |
+
+**Giới hạn**
+
+- CT120 vẫn giữ key SSH root vào Proxmox vì `00`, HA và phần dọn đĩa cần nó. Token mới giảm thiệt hại khi lộ token, không giảm khi mất CT120.
+- Packer không có tùy chọn kiểm tra host key cho hai bản build LXC. Bước chọn node đã kiểm tra node đó ngay trước khi build, nhưng kết nối của Packer thì không được kiểm tra. Hai bản build không gửi secret.
+- Mất một node thì `00`, `01`, `03` vẫn dừng vì cần đủ node (xem mục thêm máy khi đang thiếu một node).
+
+**Chủ repo tự làm:** gỡ key cũ, so fingerprint trên console, cài CA của PVE vào CT120, tạo user, token và GitHub secret. Lệnh ở mục chuẩn bị L6.
+
+**Tách ra**
+
+- PR 16b: host key của máy khách (Ansible, `app_database.py`), làm trước L6.
+- Nhóm luật firewall của Proxmox: ghi thành tài liệu ở PR 17, vì để Terraform quản lý thì token cần `Sys.Modify` trên cả cụm.
+- Ba node cùng giữ `.49`: firewall của node không có luật cho VRRP. Thêm một luật, chủ repo duyệt riêng.
+
+**Xong khi:** CI xanh, mọi nhánh lỗi trên có test bằng lỗi giả lập, và lệnh cho L6 đã soạn.
 
 ### PR 17: Dọn dẹp và tài liệu
 
